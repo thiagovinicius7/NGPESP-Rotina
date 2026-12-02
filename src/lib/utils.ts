@@ -314,8 +314,9 @@ export function mergeFilaAvulsa(f1: any, f2: any): any {
         });
         mergedListas[listName] = {
           fila: Array.from(map.values()),
-          idx: Math.max(qObj1.idx || 0, qObj2.idx || 0)
-        };
+          idx: Math.max(qObj1.idx || 0, qObj2.idx || 0),
+          maxIdx: Math.max((qObj1 as any).maxIdx || 0, (qObj2 as any).maxIdx || 0, qObj1.idx || 0, qObj2.idx || 0)
+        } as any;
       }
     }
   }

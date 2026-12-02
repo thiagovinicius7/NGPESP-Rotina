@@ -7,6 +7,7 @@ import { AppState, Server, HistoryEntry, QueueServer, QueueOcorrencia } from "..
 import { ordenarFilas, padronizarNomeFila, sugerirProximaFila, filaConcluida } from "../lib/filas.js";
 import { getLocalDateIso, toYmdDate, cleanTipoName, getOccurrenceRuleAlert, findCasoEspecial, extrairPeriodoSisref, textoDiasOcorrencia, buscaBate, normalizarTexto } from "../lib/utils.js";
 import ModalCasosEspeciais from "./ModalCasosEspeciais.js";
+import { resumirFila, proximoPorFazer, pct, ROTULO_SITUACAO, Situacao } from "../lib/situacaoFila.js";
 import { 
   Zap, CheckCheck, Copy, AlertOctagon, CornerUpLeft, Plus, Trash2, 
   ChevronLeft, ChevronRight, CheckSquare, ListTodo, MessageSquareQuote, 
@@ -16,6 +17,8 @@ import {
   CheckCircle2, Cloud, UploadCloud, AlertTriangle, ShieldAlert, Info,
   Star
 } from "lucide-react";
+
+const MOTIVOS_PENDENCIA = ["Sem documento", "Documento ilegível", "Aguarda homologação", "Tratativa errada", "Sem assinatura"];
 
 interface LancamentoAppProps {
   state: AppState;
@@ -112,6 +115,14 @@ export default function LancamentoApp({
     checkedOcs: any[];
   } | null>(null);
   const [confirmInputVal, setConfirmInputVal] = useState<string>("1");
+  // Enter sem nenhuma ocorrência marcada
+  const [semMarcaModal, setSemMarcaModal] = useState(false);
+  // Janela de pendência com motivos prontos
+  const [pendModal, setPendModal] = useState(false);
+  const [pendMotivo, setPendMotivo] = useState("");
+  // Lista da fila: busca e filtro
+  const [listaBusca, setListaBusca] = useState("");
+  const [listaFiltro, setListaFiltro] = useState<"todos" | Situacao>("todos");
   // Título próprio na aba do navegador / barra de tarefas
   useEffect(() => {
     const anterior = document.title;
@@ -127,7 +138,8 @@ export default function LancamentoApp({
     return () => { clearTimeout(t); window.removeEventListener("click", fechar); };
   }, [showMaisMenu]);
   const confirmModalOpenRef = useRef(false);
-  useEffect(() => { confirmModalOpenRef.current = !!confirmModal?.show; }, [confirmModal]);
+  const jumpToQueueIndexRef = useRef<(i: number) => void>(() => {});
+  useEffect(() => { confirmModalOpenRef.current = !!confirmModal?.show || semMarcaModal || pendModal; }, [confirmModal, semMarcaModal, pendModal]);
 
   // Listen for PWA beforeinstallprompt event
   useEffect(() => {
@@ -203,6 +215,14 @@ export default function LancamentoApp({
   const progressoPct = totalServers > 0 
     ? Math.min(100, Math.round((currentQueue.idx / totalServers) * 100))
     : 0;
+
+  // Situação real (lançado, parcial, pulado, pendência, a fazer) — não depende só da posição
+  const resumo = useMemo(
+    () => resumirFila(activeQueueName, currentQueue.fila, Math.max(currentQueue.idx, currentQueue.maxIdx || 0), state.historico || [], state.filaAvulsa?.pendencias || []),
+    [activeQueueName, currentQueue.fila, currentQueue.idx, currentQueue.maxIdx, state.historico, state.filaAvulsa?.pendencias]
+  );
+  const infoAtual = resumo.infos[currentQueue.idx];
+  const barraPct = resumo.total > 0 ? Math.min(100, (resumo.lancados / resumo.total) * 100) : 0;
 
   const progressoLancamentosPct = totalLancamentos > 0 
     ? Math.min(100, Math.round((lancamentosConcluidos / totalLancamentos) * 100))
@@ -303,14 +323,11 @@ export default function LancamentoApp({
     });
   }, [currentQueueServer, updateState]);
 
-  // Confirm Server Launch -> Opens Quantity Confirmation Modal
-  const confirmarLancamento = useCallback(() => {
+  // Abre a janela de quantidade com as ocorrências informadas
+  const abrirConfirmacao = useCallback((ocs: any[]) => {
     if (!currentQueueServer) return;
-
     const official = getOfficialServer(currentQueueServer.matricula, currentQueueServer.nome, state.servidores);
-    const checkedOcs = currentQueueServer.ocorrencias.filter(o => o.checked);
-    const qtdCalculada = checkedOcs.length > 0 ? checkedOcs.length : 1;
-
+    const qtdCalculada = ocs.length > 0 ? ocs.length : 1;
     setConfirmInputVal(String(qtdCalculada));
     setConfirmModal({
       show: true,
@@ -318,9 +335,51 @@ export default function LancamentoApp({
       mat: official.matricula,
       setor: currentQueueServer.ocorrencias?.[0]?.tipo || "SISREF Avulsa",
       qtd: qtdCalculada,
-      checkedOcs
+      checkedOcs: ocs
     });
   }, [currentQueueServer, state.servidores]);
+
+  // Vai para o próximo servidor que ainda precisa de ação
+  const irProximoPorFazer = useCallback(() => {
+    const prox = proximoPorFazer(resumo.infos, currentQueue.idx);
+    if (prox < 0) { onToast("Não falta nenhum servidor nesta fila.", "ok"); return; }
+    jumpToQueueIndexRef.current(prox);
+  }, [resumo.infos, currentQueue.idx, onToast]);
+
+  // Confirmar (Enter): já lançado → próximo; nada marcado → pergunta; senão abre a quantidade
+  const confirmarLancamento = useCallback((lancarDeNovo: boolean = false) => {
+    if (!currentQueueServer) return;
+    if (!lancarDeNovo && infoAtual?.situacao === "lancado") {
+      irProximoPorFazer();
+      return;
+    }
+    const jaLancadas = lancarDeNovo ? [] : (infoAtual?.ocLancadas || []);
+    const novas = currentQueueServer.ocorrencias.filter((o, j) => o.checked && !jaLancadas.includes(j));
+    if (currentQueueServer.ocorrencias.length > 0 && novas.length === 0) {
+      setSemMarcaModal(true);
+      return;
+    }
+    abrirConfirmacao(novas);
+  }, [currentQueueServer, infoAtual, irProximoPorFazer, abrirConfirmacao]);
+
+  // "Marcar todas e lançar" (da pergunta do Enter sem nada marcado)
+  const marcarTodasELancar = useCallback(() => {
+    if (!currentQueueServer) return;
+    const jaLancadas = infoAtual?.ocLancadas || [];
+    const nowIso = new Date().toISOString();
+    updateState(prev => {
+      const qName = prev.filaAvulsa?.ativa || "Padrão";
+      const q = prev.filaAvulsa?.listas?.[qName];
+      if (!q || !q.fila[q.idx]) return {};
+      const nextFila = [...q.fila];
+      const srv = { ...nextFila[q.idx] };
+      srv.ocorrencias = srv.ocorrencias.map(o => ({ ...o, checked: true, dataLancamento: o.checked ? (o.dataLancamento || nowIso) : nowIso }));
+      nextFila[q.idx] = srv;
+      return { filaAvulsa: { ...prev.filaAvulsa, listas: { ...prev.filaAvulsa.listas, [qName]: { ...q, fila: nextFila } } } };
+    });
+    setSemMarcaModal(false);
+    abrirConfirmacao(currentQueueServer.ocorrencias.filter((_, j) => !jaLancadas.includes(j)).map(o => ({ ...o, checked: true })));
+  }, [currentQueueServer, infoAtual, updateState, abrirConfirmacao]);
 
   // Handle Save from Quantity Confirmation Modal
   const handleModalSave = useCallback(() => {
@@ -367,7 +426,7 @@ export default function LancamentoApp({
           ...prev.filaAvulsa,
           listas: {
             ...prev.filaAvulsa.listas,
-            [qName]: { ...q, fila: nextFila, idx: q.idx + 1 }
+            [qName]: { ...q, fila: nextFila, idx: q.idx + 1, maxIdx: Math.max(q.maxIdx || 0, q.idx + 1) }
           }
         }
       };
@@ -390,7 +449,7 @@ export default function LancamentoApp({
           ...prev.filaAvulsa,
           listas: {
             ...prev.filaAvulsa.listas,
-            [qName]: { ...q, idx: nextIdx }
+            [qName]: { ...q, idx: nextIdx, maxIdx: Math.max(q.maxIdx || q.idx || 0, nextIdx) }
           }
         }
       };
@@ -403,14 +462,16 @@ export default function LancamentoApp({
     navigateQueue(1);
   }, [navigateQueue]);
 
-  // Mark as Pending
+  // Mark as Pending — abre a janela com motivos prontos
   const marcarPendente = useCallback(() => {
     if (!currentQueueServer) return;
+    setPendMotivo("");
+    setPendModal(true);
+  }, [currentQueueServer]);
 
+  const salvarPendencia = useCallback((motivo: string) => {
+    if (!currentQueueServer || !motivo.trim()) return;
     const official = getOfficialServer(currentQueueServer.matricula, currentQueueServer.nome, state.servidores);
-    const motivo = prompt(`Por que não foi possível realizar o lançamento de ${official.nome}?`);
-    if (!motivo || !motivo.trim()) return;
-
     const pendencia = {
       matricula: official.matricula,
       nome: official.nome,
@@ -431,12 +492,12 @@ export default function LancamentoApp({
           pendencias: [pendencia, ...(prev.filaAvulsa?.pendencias || [])],
           listas: {
             ...prev.filaAvulsa.listas,
-            [qName]: { ...q, idx: q.idx + 1 }
+            [qName]: { ...q, idx: q.idx + 1, maxIdx: Math.max(q.maxIdx || 0, q.idx + 1) }
           }
         }
       };
     });
-
+    setPendModal(false);
     onToast(`Servidor ${official.nome} movido para pendências.`, "info");
   }, [currentQueueServer, state.servidores, updateState, onToast]);
 
@@ -453,13 +514,14 @@ export default function LancamentoApp({
           ...prev.filaAvulsa,
           listas: {
             ...prev.filaAvulsa.listas,
-            [qName]: { ...q, idx: nextIdx }
+            [qName]: { ...q, idx: nextIdx, maxIdx: Math.max(q.maxIdx || q.idx || 0, nextIdx) }
           }
         }
       };
     });
     setShowQueueListDrawer(false);
   }, [updateState]);
+  jumpToQueueIndexRef.current = jumpToQueueIndex;
 
   // Resolve Pending item
   const resolverPendencia = (idx: number) => {
@@ -607,6 +669,22 @@ export default function LancamentoApp({
     onToast(`${selectedServers.length} servidores ${appendMode ? 'anexados à' : 'carregados na'} fila ativa!`, "ok");
   };
 
+  // Teclas das janelas "nada marcado" e "pendência"
+  useEffect(() => {
+    if (!semMarcaModal && !pendModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.key === "Escape") { e.preventDefault(); setSemMarcaModal(false); setPendModal(false); return; }
+      if (semMarcaModal && e.key === "Enter" && t?.tagName !== "BUTTON") { e.preventDefault(); marcarTodasELancar(); return; }
+      if (pendModal && t?.tagName !== "INPUT" && e.key >= "1" && e.key <= String(MOTIVOS_PENDENCIA.length)) {
+        e.preventDefault();
+        salvarPendencia(MOTIVOS_PENDENCIA[Number(e.key) - 1]);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [semMarcaModal, pendModal, marcarTodasELancar, salvarPendencia]);
+
   // Keyboard Shortcuts Handler
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -635,6 +713,11 @@ export default function LancamentoApp({
         if (currentQueueServer) {
           e.preventDefault();
           marcarPendente();
+        }
+      } else if (e.key === 's' || e.key === 'S') {
+        if (currentQueueServer) {
+          e.preventDefault();
+          navigateQueue(1);
         }
       } else if (e.key === 'ArrowRight' || e.key === 'j' || e.key === 'J') {
         e.preventDefault();
@@ -779,20 +862,11 @@ export default function LancamentoApp({
                   <option key={k} value={k}>{k}{filaConcluida(state.filaAvulsa?.listas?.[k]) ? " ✓" : ""}</option>
                 ))}
               </select>
-              <button
-                type="button"
-                onClick={criarNovaFila}
-                className="w-7 h-7 rounded-lg text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--bg)] border border-[var(--border2)] flex items-center justify-center transition-colors cursor-pointer flex-shrink-0"
-                title="Criar Nova Fila de Lançamento"
-              >
-                <Plus size={13} />
-              </button>
             </div>
           </div>
 
-          {/* Quick Action Buttons - Square, Compact and Single-Row */}
-          <div className="flex items-center gap-1 flex-wrap justify-end min-w-0 ml-auto">
-            {/* Casos Especiais Button */}
+          {/* Ações: casos especiais, status da nuvem e menu "⋯" com o resto */}
+          <div className="flex items-center gap-1.5 justify-end min-w-0 ml-auto">
             <button
               type="button"
               onClick={() => setShowCasosModal(true)}
@@ -801,259 +875,100 @@ export default function LancamentoApp({
                   ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
                   : 'border-[var(--border2)] bg-[var(--bg)] text-[var(--text2)] hover:text-[var(--text)]'
               }`}
-              title={`Gerenciar Casos Especiais SISREF (${casosEspeciaisList.length})`}
+              title={`Casos especiais SISREF (${casosEspeciaisList.length})`}
             >
               <Star size={14} className="fill-current text-amber-500" />
-              <span className="hidden xl:inline">Casos Especiais</span>
-              <span className="px-1 min-w-[14px] h-[14px] rounded-full bg-amber-500 text-white font-mono text-[9px] font-black flex items-center justify-center">
-                {casosEspeciaisList.length}
-              </span>
+              <span>{casosEspeciaisList.length}</span>
             </button>
 
-            {/* Quick Answers Button */}
-            <button
-              type="button"
-              onClick={() => setShowRespostasDrawer(true)}
-              className="w-8 h-8 rounded-lg border border-[var(--border2)] bg-[var(--bg)] hover:bg-[var(--border2)] text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer flex-shrink-0"
-              title="Respostas Rápidas de Atendimento"
-            >
-              <MessageSquareQuote size={15} className="text-indigo-500" />
-            </button>
-
-            {/* Pendências Button */}
-            <button
-              type="button"
-              onClick={() => setShowPendenciasDrawer(true)}
-              className={`w-8 h-8 rounded-lg border flex items-center justify-center relative transition-colors cursor-pointer flex-shrink-0 ${
-                (state.filaAvulsa?.pendencias || []).length > 0
-                  ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/40'
-                  : 'border-[var(--border2)] bg-[var(--bg)] text-[var(--text2)] hover:text-[var(--text)]'
-              }`}
-              title={`Gerenciar Pendências (${(state.filaAvulsa?.pendencias || []).length})`}
-            >
-              <AlertOctagon size={15} />
-              {(state.filaAvulsa?.pendencias || []).length > 0 && (
-                <span className="absolute -top-1 -right-1 px-1 min-w-[14px] h-[14px] rounded-full bg-amber-500 text-black font-mono text-[8px] font-black flex items-center justify-center shadow-2xs">
-                  {(state.filaAvulsa?.pendencias || []).length}
-                </span>
-              )}
-            </button>
-
-
-            {/* Import / Paste Button */}
-            <button
-              type="button"
-              onClick={() => setShowImportModal(true)}
-              className="w-8 h-8 rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center shadow-xs transition-colors cursor-pointer flex-shrink-0"
-              title="Importar / Colar Pendências do SISREF"
-            >
-              <Plus size={16} />
-            </button>
-
-
-            {/* Cloud Sync Status / Button */}
             {forceSync && (
               <button
                 type="button"
                 onClick={forceSync}
                 disabled={syncing}
-                className={`w-8 h-8 rounded-lg border transition-colors cursor-pointer flex items-center justify-center flex-shrink-0 ${
+                className={`h-8 px-2.5 rounded-lg border transition-colors cursor-pointer flex items-center gap-1.5 flex-shrink-0 text-xs font-bold ${
                   syncing 
                     ? "text-blue-500 bg-blue-500/10 border-blue-500/30" 
                     : cloudSynced 
-                    ? "text-emerald-500 border-emerald-500/30 bg-emerald-500/5 hover:bg-emerald-500/10" 
+                    ? "text-emerald-600 dark:text-emerald-400 border-emerald-500/30 bg-emerald-500/5 hover:bg-emerald-500/10" 
                     : "border-[var(--border2)] bg-[var(--bg)] text-[var(--text2)] hover:text-[var(--text)]"
                 }`}
-                title={syncing ? "Sincronizando com a Nuvem..." : "Salvo na nuvem automaticamente. Clique só para forçar o envio deste computador (substitui a nuvem)"}
+                title={syncing ? "Sincronizando com a nuvem..." : "Salvo na nuvem automaticamente. Clique só para forçar o envio deste computador (substitui a nuvem)"}
               >
-                <Cloud size={15} className={syncing ? "animate-spin" : ""} />
+                <Cloud size={14} className={syncing ? "animate-spin" : ""} />
+                <span className="hidden sm:inline">{syncing ? "Salvando" : cloudSynced ? "Salvo" : "Nuvem"}</span>
               </button>
             )}
 
-            {/* Botões menos usados: em linha na tela cheia; no menu "⋯" em meia tela */}
-            <div className="relative flex items-center">
+            <div className="relative">
               <button
                 type="button"
                 onClick={() => setShowMaisMenu(v => !v)}
-                className="lg:hidden w-8 h-8 rounded-lg border border-[var(--border2)] bg-[var(--bg)] hover:bg-[var(--border2)] text-[var(--text)] flex items-center justify-center cursor-pointer font-black"
+                className="relative w-8 h-8 rounded-lg border border-[var(--border2)] bg-[var(--bg)] hover:bg-[var(--border2)] text-[var(--text)] flex items-center justify-center cursor-pointer font-black"
                 title="Mais opções"
+                aria-label="Mais opções"
               >
                 ⋯
+                { (state.filaAvulsa?.pendencias || []).length > 0 && (
+                  <span className="absolute -top-1 -right-1 px-1 min-w-[14px] h-[14px] rounded-full bg-amber-500 text-black font-mono text-[8px] font-black flex items-center justify-center">{ (state.filaAvulsa?.pendencias || []).length}</span>
+                )}
               </button>
-              <div
-                onClick={() => setShowMaisMenu(false)}
-                className={`${showMaisMenu ? "flex" : "hidden"} absolute right-0 top-full mt-2 z-50 p-2 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-xl lg:flex lg:static lg:mt-0 lg:p-0 lg:border-0 lg:shadow-none lg:bg-transparent items-center`}
-              >
-            {/* Queue list inspector toggle */}
-            <button
-              type="button"
-              onClick={() => setShowQueueListDrawer(true)}
-              className="w-8 h-8 rounded-lg border border-[var(--border2)] bg-[var(--bg)] hover:bg-[var(--border2)] text-[var(--text)] flex items-center justify-center relative transition-colors cursor-pointer flex-shrink-0"
-              title={`Lista de Servidores (${totalServers})`}
-            >
-              <ListTodo size={15} className="text-blue-500" />
-              {totalServers > 0 && (
-                <span className="absolute -top-1 -right-1 px-1 min-w-[14px] h-[14px] rounded-full bg-blue-600 text-white font-mono text-[8px] font-black flex items-center justify-center shadow-2xs">
-                  {totalServers > 99 ? '99+' : totalServers}
-                </span>
+              {showMaisMenu && (
+                <div
+                  onClick={() => setShowMaisMenu(false)}
+                  className="absolute right-0 top-full mt-2 z-50 w-64 p-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-xl flex flex-col text-xs font-bold text-[var(--text)]"
+                >
+                  <button type="button" onClick={() => setShowImportModal(true)} className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[var(--bg)] text-left"><Plus size={15} className="text-blue-600" /> Importar / colar do SISREF</button>
+                  <button type="button" onClick={criarNovaFila} className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[var(--bg)] text-left"><ListTodo size={15} className="text-blue-600" /> Nova fila</button>
+                  <button type="button" onClick={() => setShowQueueListDrawer(true)} className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[var(--bg)] text-left"><Search size={15} className="text-blue-600" /> Lista de servidores ({totalServers})</button>
+                  <button type="button" onClick={() => setShowPendenciasDrawer(true)} className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[var(--bg)] text-left"><AlertOctagon size={15} className="text-amber-600" /> Pendências ({ (state.filaAvulsa?.pendencias || []).length})</button>
+                  <button type="button" onClick={() => setShowRespostasDrawer(true)} className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[var(--bg)] text-left"><MessageSquareQuote size={15} className="text-indigo-500" /> Respostas rápidas</button>
+                  <div className="h-px bg-[var(--border2)] my-1" />
+                  <button type="button" onClick={() => setShowShortcutsModal(true)} className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[var(--bg)] text-left"><HelpCircle size={15} /> Atalhos de teclado (?)</button>
+                  <button type="button" onClick={() => setTheme(proximoTema(theme))} className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[var(--bg)] text-left"><IconeTema tema={theme} size={15} /> Tema: {nomeTema(theme)}</button>
+                  <button type="button" onClick={() => setShowSaveShortcutModal(true)} className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[var(--bg)] text-left"><Download size={15} /> Salvar atalho do app</button>
+                  {onSwitchToFullApp && (
+                    <button type="button" onClick={onSwitchToFullApp} className="flex items-center gap-2.5 px-3 py-2 rounded-lg hover:bg-[var(--bg)] text-left"><Layers size={15} /> Voltar ao painel completo</button>
+                  )}
+                </div>
               )}
-            </button>
-            {/* Salvar Atalho na Área de Trabalho Button */}
-            <button
-              type="button"
-              onClick={() => setShowSaveShortcutModal(true)}
-              className="w-8 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shadow-xs transition-colors cursor-pointer flex-shrink-0"
-              title="Salvar Atalho do App / Compartilhar"
-            >
-              <Download size={15} />
-            </button>
-            {/* Shortcuts Help */}
-            <button
-              type="button"
-              onClick={() => setShowShortcutsModal(true)}
-              className="w-8 h-8 rounded-lg border border-[var(--border2)] bg-[var(--bg)] hover:bg-[var(--border2)] text-[var(--text2)] hover:text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer flex-shrink-0"
-              title="Atalhos de Teclado (?)"
-            >
-              <HelpCircle size={15} />
-            </button>
-
-            {/* Theme Toggle */}
-            <button
-              type="button"
-              onClick={() => setTheme(proximoTema(theme))}
-              className="w-8 h-8 rounded-lg border border-[var(--border2)] bg-[var(--bg)] hover:bg-[var(--border2)] text-[var(--text2)] hover:text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer flex-shrink-0"
-              title={`Tema: ${nomeTema(theme)} — clique para: ${nomeTema(proximoTema(theme))}`}
-            >
-              <IconeTema tema={theme} size={15} />
-            </button>
-
-            {/* Switch to Full Main App */}
-            {onSwitchToFullApp && (
-              <button
-                type="button"
-                onClick={onSwitchToFullApp}
-                className="w-8 h-8 rounded-lg border border-[var(--border2)] bg-[var(--surface)] text-[var(--text2)] hover:text-[var(--text)] flex items-center justify-center transition-colors cursor-pointer flex-shrink-0"
-                title="Voltar ao Painel Geral Completo"
-              >
-                <Layers size={14} />
-              </button>
-            )}
-              </div>
             </div>
           </div>
         </div>
 
-        {/* COMPACT STICKY PROGRESS BAR WITH PERCENTAGE & SPACING */}
-        {showStickyProgressBar && (
-          <div className="border-t border-[var(--border2)]/70 bg-[var(--bg)]/95 px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2.5 sm:gap-4 text-xs shadow-xs animate-in fade-in slide-in-from-top-1 duration-200">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-[10px] sm:text-[11px] font-black uppercase text-[var(--text2)] flex-shrink-0">
-                Progresso:
-              </span>
-              <span className="font-mono font-black text-blue-600 dark:text-blue-400 text-xs sm:text-sm flex-shrink-0">
-                {progressoPct}%
-              </span>
-              <span className="text-[var(--border2)] hidden sm:inline">|</span>
-              <span className="text-[11px] font-semibold text-[var(--text2)] truncate hidden sm:inline">
-                {serversDone} de {totalServers} servidores
-              </span>
-            </div>
-
-            {/* Visual Bar Indicator */}
-            <div className="flex items-center gap-2 flex-1 max-w-[120px] sm:max-w-[220px]">
-              <div className="w-full bg-[var(--border2)] h-2 rounded-full overflow-hidden">
-                <div 
-                  className="h-full bg-gradient-to-r from-blue-600 to-emerald-500 rounded-full transition-all duration-300 ease-out"
-                  style={{ width: `${progressoPct}%` }}
-                />
-              </div>
-            </div>
-
-            <div className="text-[11px] font-bold text-[var(--text2)] flex-shrink-0">
-              <span className="text-[var(--text)]">{lancamentosConcluidos}</span>/{totalLancamentos} lanç.
-            </div>
-          </div>
-        )}
+        {/* Barra de progresso: só a barra, enchendo conforme os lançamentos */}
+        <div className="h-1.5 bg-[var(--border2)]" role="progressbar" aria-label="Progresso da fila" aria-valuenow={Math.round(barraPct)} aria-valuemin={0} aria-valuemax={100}>
+          <div className="h-full bg-gradient-to-r from-blue-600 to-emerald-500 transition-all duration-300 ease-out" style={{ width: `${barraPct}%` }} />
+        </div>
       </header>
 
-      {/* REAL-TIME LIVE STATISTICS DASHBOARD */}
-      <section ref={statsSectionRef} className="bg-[var(--surface)] border-b border-[var(--border)] px-4 py-3 shadow-2xs">
-        <div className="max-w-7xl mx-auto">
-          {/* Progress Bar with Live Stats Header */}
-          <div className="flex items-center justify-between gap-4 mb-2 flex-wrap text-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-black text-[var(--text)] uppercase tracking-wider text-[11px]">Progresso da Fila:</span>
-              <span className="font-mono font-black text-blue-600 dark:text-blue-400 text-sm">
-                {progressoPct}%
-              </span>
-            </div>
-            <div className="flex items-center gap-4 text-[11px] font-semibold text-[var(--text2)] flex-wrap">
-              <div>
-                <span className="text-[var(--text)] font-bold">{serversDone}</span> de <span className="text-[var(--text)] font-bold">{totalServers}</span> servidores ({remainingServers} restantes)
-              </div>
-              <div className="hidden sm:inline">·</div>
-              <div>
-                <span className="text-[var(--text)] font-bold">{lancamentosConcluidos}</span> de <span className="text-[var(--text)] font-bold">{totalLancamentos}</span> lançamentos ({remainingLancamentos} restantes)
-              </div>
-            </div>
-          </div>
-
-          {/* Smooth High-Contrast Progress Bar */}
-          <div className="w-full bg-[var(--border2)] h-2 rounded-full overflow-hidden relative">
-            <div 
-              className="h-full bg-gradient-to-r from-blue-600 to-emerald-500 rounded-full transition-all duration-300 ease-out"
-              style={{ width: `${progressoPct}%` }}
-            />
-          </div>
-
-          {/* 4 Micro KPI Metric Badges */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 lg:gap-2 mt-2 lg:mt-3">
-            <div className="p-2 lg:p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border2)] flex items-center justify-between gap-1">
-              <div>
-                <div className="text-[9px] lg:text-[10px] font-bold text-[var(--text2)] uppercase tracking-normal lg:tracking-wider leading-tight whitespace-nowrap">Servidores Faltando</div>
-                <div className="text-base font-mono font-black text-[var(--text)] mt-0.5">{remainingServers}<span className="lg:hidden text-[10px] font-bold text-[var(--text2)]"> / {totalServers}</span></div>
-              </div>
-              <div className="hidden lg:block text-[10px] font-bold text-[var(--text2)] text-right">
-                de {totalServers} total
-              </div>
-            </div>
-
-            <div className="p-2 lg:p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border2)] flex items-center justify-between gap-1">
-              <div>
-                <div className="text-[9px] lg:text-[10px] font-bold text-[var(--text2)] uppercase tracking-normal lg:tracking-wider leading-tight whitespace-nowrap">Lançamentos Faltando</div>
-                <div className="text-base font-mono font-black text-amber-600 dark:text-amber-400 mt-0.5">{remainingLancamentos}<span className="lg:hidden text-[10px] font-bold text-[var(--text2)]"> / {totalLancamentos}</span></div>
-              </div>
-              <div className="hidden lg:block text-[10px] font-bold text-[var(--text2)] text-right">
-                de {totalLancamentos} total
-              </div>
-            </div>
-
-            <div className="p-2 lg:p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border2)] flex items-center justify-between gap-1">
-              <div>
-                <div className="text-[9px] lg:text-[10px] font-bold text-[var(--text2)] uppercase tracking-normal lg:tracking-wider leading-tight whitespace-nowrap">Concluídos na Fila</div>
-                <div className="text-base font-mono font-black text-emerald-600 dark:text-emerald-400 mt-0.5">{serversDone}<span className="lg:hidden text-[10px] font-bold text-emerald-600"> · {progressoPct}%</span></div>
-              </div>
-              <div className="hidden lg:block text-[10px] font-bold text-emerald-600 text-right">
-                {progressoPct}%
-              </div>
-            </div>
-
-            <div className="p-2 lg:p-2.5 rounded-xl bg-[var(--bg)] border border-[var(--border2)] flex items-center justify-between gap-1">
-              <div>
-                <div className="text-[9px] lg:text-[10px] font-bold text-[var(--text2)] uppercase tracking-normal lg:tracking-wider leading-tight whitespace-nowrap">Pendências Ativas</div>
-                <div className="text-base font-mono font-black text-red-500 mt-0.5">{(state.filaAvulsa?.pendencias || []).length}</div>
-              </div>
+      {/* CARDS DE PROGRESSO (porcentagem + número) */}
+      {totalServers > 0 && (
+        <section className="bg-[var(--surface)] border-b border-[var(--border)] px-3 sm:px-4 py-2">
+          <div className="max-w-5xl mx-auto grid grid-cols-4 gap-1.5 sm:gap-2">
+            {[
+              { rot: "Servidores", v: pct(resumo.lancados, resumo.total), n: `${resumo.lancados}/${resumo.total}`, cor: "text-blue-600 dark:text-blue-400", alerta: false, acao: undefined as undefined | (() => void) },
+              { rot: "Ocorrências", v: pct(resumo.ocLancadas, resumo.ocTotal), n: `${resumo.ocLancadas}/${resumo.ocTotal}`, cor: "text-emerald-600 dark:text-emerald-400", alerta: false, acao: undefined },
+              { rot: "Pulados", v: pct(resumo.pulados, resumo.total), n: `${resumo.pulados}`, cor: resumo.pulados > 0 ? "text-amber-600 dark:text-amber-400" : "text-[var(--text)]", alerta: resumo.pulados > 0, acao: resumo.pulados > 0 ? () => { setListaFiltro("pulado"); setShowQueueListDrawer(true); } : undefined },
+              { rot: "Pendências", v: pct(resumo.pendencias, resumo.total), n: `${resumo.pendencias} · ver`, cor: resumo.pendencias > 0 ? "text-red-600 dark:text-red-400" : "text-[var(--text)]", alerta: resumo.pendencias > 0, acao: () => setShowPendenciasDrawer(true) },
+            ].map(c => (
               <button
+                key={c.rot}
                 type="button"
-                onClick={() => setShowPendenciasDrawer(true)}
-                className="text-[10px] font-bold text-blue-500 hover:underline cursor-pointer"
+                onClick={c.acao}
+                disabled={!c.acao}
+                className={`text-left px-2.5 py-1.5 rounded-xl border ${c.alerta ? "border-amber-500/40 bg-amber-500/5" : "border-[var(--border2)] bg-[var(--bg)]"} ${c.acao ? "cursor-pointer hover:border-[var(--border)]" : "cursor-default"} min-w-0`}
               >
-                Ver
+                <div className="text-[10px] font-bold text-[var(--text2)] truncate">{c.rot}</div>
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <span className={`text-base sm:text-lg font-mono font-black ${c.cor}`}>{c.v}</span>
+                  <span className="text-[10px] font-semibold text-[var(--text2)] truncate">{c.n}</span>
+                </div>
               </button>
-            </div>
+            ))}
           </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* MAIN LAUNCH CANVAS */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-2 lg:px-6 py-2 lg:py-6 flex flex-col justify-start">
@@ -1081,10 +996,23 @@ export default function LancamentoApp({
             <div className="w-20 h-20 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto mb-4 ring-8 ring-emerald-500/5">
               <CheckCheck size={40} />
             </div>
-            <h2 className="text-2xl font-black text-[var(--text)] mb-2">Fila de Lançamento Concluída!</h2>
-            <p className="text-sm text-[var(--text2)] mb-6 leading-relaxed">
-              Todos os <strong>{totalServers} servidores</strong> e <strong>{totalLancamentos} ocorrências</strong> desta fila foram processados com sucesso.
+            <h2 className="text-2xl font-black text-[var(--text)] mb-2">{resumo.pulados + resumo.parciais > 0 ? "Fim da fila — ainda falta algo" : "Fila concluída"}</h2>
+            <p className="text-sm text-[var(--text2)] mb-4 leading-relaxed">
+              <strong>{resumo.lancados}</strong> de <strong>{totalServers}</strong> servidores lançados e <strong>{resumo.ocLancadas}</strong> de <strong>{resumo.ocTotal}</strong> ocorrências.
+              {resumo.pendencias > 0 && <> <strong>{resumo.pendencias}</strong> em pendência.</>}
             </p>
+            {resumo.pulados + resumo.parciais > 0 && (
+              <div className="mb-6 p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-sm font-semibold flex items-center justify-between gap-3 flex-wrap">
+                <span>{resumo.pulados} pulado(s){resumo.parciais > 0 ? ` e ${resumo.parciais} parcial(is)` : ""} sem terminar.</span>
+                <button
+                  type="button"
+                  onClick={() => { const i = proximoPorFazer(resumo.infos, -1); if (i >= 0) jumpToQueueIndex(i); }}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer"
+                >
+                  Ir para o primeiro
+                </button>
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
@@ -1118,14 +1046,18 @@ export default function LancamentoApp({
                 <span className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-mono font-black text-xs shadow-2xs flex-shrink-0">
                   {currentQueue.idx + 1} de {totalServers}
                 </span>
-                <span className="text-xs font-bold text-[var(--text2)] flex items-center gap-1.5 truncate">
-                  <span className="text-[var(--border2)] hidden xs:inline">•</span>
-                  Fila: <strong className="text-[var(--text)] truncate">{activeQueueName}</strong>
-                </span>
               </div>
 
-              {/* Navigation Arrows */}
+              {/* Lista + setas (só aqui; o rodapé não repete) */}
               <div className="flex items-center gap-1.5 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => { setListaFiltro("todos"); setShowQueueListDrawer(true); }}
+                  className="h-8 px-2.5 rounded-lg border border-[var(--border2)] bg-[var(--surface)] text-[var(--text2)] hover:text-[var(--text)] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  title="Ver a lista da fila com a situação de cada servidor"
+                >
+                  <Search size={13} /> Ver lista
+                </button>
                 <button
                   type="button"
                   disabled={currentQueue.idx === 0}
@@ -1146,6 +1078,19 @@ export default function LancamentoApp({
                 </button>
               </div>
             </div>
+
+            {/* Faixa de situação do servidor atual */}
+            {infoAtual && infoAtual.situacao !== "afazer" && (() => {
+              const hora = infoAtual.ultimoLancamento ? new Date(infoAtual.ultimoLancamento).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+              const nOc = currentQueueServer.ocorrencias.length;
+              const cfg = {
+                lancado: { cls: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300", txt: `Lançado${hora ? ` em ${hora}` : ""}${infoAtual.qtdUltimo ? ` · quantidade ${infoAtual.qtdUltimo}` : ""}` },
+                parcial: { cls: "bg-blue-500/10 text-blue-700 dark:text-blue-300", txt: `Parcial · ${infoAtual.ocLancadas.length} de ${nOc} lançada(s)${hora ? ` em ${hora}` : ""}` },
+                pendencia: { cls: "bg-red-500/10 text-red-700 dark:text-red-300", txt: "Está nas pendências desta fila" },
+                pulado: { cls: "bg-amber-500/10 text-amber-800 dark:text-amber-300", txt: "Pulado — ainda não foi lançado" },
+              }[infoAtual.situacao as "lancado" | "parcial" | "pendencia" | "pulado"];
+              return <div className={`px-3 lg:px-6 py-2 text-xs font-bold border-b border-[var(--border2)] ${cfg.cls}`}>{cfg.txt}</div>;
+            })()}
 
             {/* Server Details & Matrícula Hero Section */}
             <div className="p-3 lg:p-7 border-b border-[var(--border2)]">
@@ -1231,7 +1176,7 @@ export default function LancamentoApp({
               <div className="flex items-center justify-between mb-1">
                 <div className="text-xs font-bold text-[var(--text2)] uppercase tracking-wider flex items-center gap-1.5">
                   <CheckSquare size={14} className="text-blue-500" />
-                  Ocorrências / Atestados ({currentQueueServer.ocorrencias.filter(o => o.checked).length} de {currentQueueServer.ocorrencias.length} marcados)
+                  Ocorrências ({currentQueueServer.ocorrencias.filter(o => o.checked).length} de {currentQueueServer.ocorrencias.length} marcada{currentQueueServer.ocorrencias.length === 1 ? "" : "s"})
                 </div>
                 <button
                   type="button"
@@ -1246,6 +1191,7 @@ export default function LancamentoApp({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 lg:gap-2.5">
                 {currentQueueServer.ocorrencias.map((oc, i) => {
                   const isChecked = !!oc.checked;
+                  const jaLancada = !!infoAtual?.ocLancadas.includes(i);
                   const ruleAlert = getOccurrenceRuleAlert(oc.tipo, oc.data);
                   return (
                     <label
@@ -1253,6 +1199,8 @@ export default function LancamentoApp({
                       className={`p-2.5 lg:p-3.5 rounded-xl border flex items-start gap-2 lg:gap-3 cursor-pointer transition-all select-none ${
                         ruleAlert 
                           ? `${ruleAlert.cardBorderClass} ${isChecked ? 'shadow-xs' : ''}`
+                          : jaLancada
+                            ? 'bg-emerald-500/10 border-emerald-500/40 text-[var(--text)]'
                           : isChecked 
                             ? 'bg-blue-500/10 border-blue-500/40 text-[var(--text)] shadow-2xs' 
                             : 'bg-[var(--surface)] border-[var(--border2)] hover:border-[var(--border)] text-[var(--text2)]'
@@ -1283,6 +1231,8 @@ export default function LancamentoApp({
                         {oc.data ? (
                           <div className="text-[11px] font-mono font-bold text-blue-600 dark:text-blue-400 mt-1">
                             {textoDiasOcorrencia(oc)}
+                            {jaLancada && <span className="ml-1 text-emerald-600 dark:text-emerald-400 font-sans">· lançada</span>}
+                            {!jaLancada && infoAtual?.situacao === "parcial" && <span className="ml-1 text-amber-600 dark:text-amber-400 font-sans">· falta lançar</span>}
                           </div>
                         ) : (
                           <div className="text-[10px] font-bold text-amber-600 dark:text-amber-400 mt-1">
@@ -1305,65 +1255,54 @@ export default function LancamentoApp({
               </div>
             </div>
 
-            {/* Action Buttons Bar - Optimized for Split Screen and Safe Clicking */}
-            <div className="p-2.5 lg:p-5 bg-[var(--surface)] border-t border-[var(--border2)] flex flex-col gap-2 lg:gap-3 sticky bottom-0 z-20 rounded-b-2xl shadow-[0_-6px_16px_rgba(0,0,0,0.18)]">
-              {/* Primary Confirm Button with Full Width and High Visual Priority */}
+            {/* Ações numa fileira só */}
+            <div className="p-2.5 lg:p-4 bg-[var(--surface)] border-t border-[var(--border2)] flex items-center gap-2 sticky bottom-0 z-20 rounded-b-2xl shadow-[0_-6px_16px_rgba(0,0,0,0.12)] flex-wrap">
+              {infoAtual?.situacao === "lancado" ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => irProximoPorFazer()}
+                    className="flex-1 min-w-[200px] py-2.5 lg:py-3 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-black text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                    title="Ir para o próximo servidor que falta (Enter)"
+                  >
+                    <ArrowRight size={18} /> Próximo que falta (Enter)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => confirmarLancamento(true)}
+                    className="px-3.5 py-2.5 rounded-xl border border-[var(--border2)] bg-[var(--bg)] hover:bg-[var(--border2)] text-[var(--text2)] hover:text-[var(--text)] font-bold text-xs cursor-pointer"
+                    title="Registrar outro lançamento para este servidor"
+                  >
+                    Lançar de novo
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => confirmarLancamento()}
+                  className="flex-1 min-w-[200px] py-2.5 lg:py-3 px-5 rounded-xl bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.99] text-white font-black text-sm sm:text-base flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                  title="Confirmar lançamento (Enter)"
+                >
+                  <CheckCheck size={20} />
+                  <span>{infoAtual?.situacao === "parcial" ? "Lançar o que falta (Enter)" : "Confirmar lançamento (Enter)"}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={confirmarLancamento}
-                className="w-full py-2.5 lg:py-3.5 px-6 rounded-xl bg-gradient-to-r from-emerald-600 via-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.99] text-white font-black text-sm sm:text-base flex items-center justify-center gap-2.5 shadow-sm hover:shadow-md transition-all cursor-pointer"
-                title="Confirmar Lançamento (Enter ou Espaço)"
+                onClick={marcarPendente}
+                className="px-3.5 py-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400 hover:bg-amber-500/20 font-bold text-xs flex items-center gap-1.5 cursor-pointer"
+                title="Mover para pendências (P)"
               >
-                <CheckCheck size={20} />
-                <span>Confirmar Lançamento (Enter)</span>
+                <AlertOctagon size={15} /> Pendente (P)
               </button>
-
-              {/* Secondary Actions Row: Pendente, Pular and Queue Navigation */}
-              <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border2)]/50 flex-wrap">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={marcarPendente}
-                    className="px-3.5 py-2 rounded-lg border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                    title="Marcar Servidor com Pendência (P)"
-                  >
-                    <AlertOctagon size={15} />
-                    <span>Pendente (P)</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateQueue(1)}
-                    className="px-3 py-2 rounded-lg border border-[var(--border2)] bg-[var(--bg)] hover:bg-[var(--border2)] text-[var(--text2)] hover:text-[var(--text)] font-bold text-xs transition-colors cursor-pointer"
-                    title="Pular para próximo servidor sem registrar"
-                  >
-                    Pular
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => navigateQueue(-1)}
-                    disabled={currentQueue.idx === 0}
-                    className="p-2 rounded-lg border border-[var(--border2)] bg-[var(--bg)] text-[var(--text2)] hover:text-[var(--text)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    title="Servidor Anterior (← ou K)"
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
-                  <span className="text-xs font-mono font-bold px-2.5 py-1 bg-[var(--bg)] rounded-lg text-[var(--text2)] border border-[var(--border2)]/50">
-                    {currentQueue.idx + 1} / {totalServers}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => navigateQueue(1)}
-                    disabled={currentQueue.idx >= totalServers - 1}
-                    className="p-2 rounded-lg border border-[var(--border2)] bg-[var(--bg)] text-[var(--text2)] hover:text-[var(--text)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                    title="Próximo Servidor (→ ou J)"
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => navigateQueue(1)}
+                className="px-3.5 py-2.5 rounded-xl border border-[var(--border2)] bg-[var(--bg)] hover:bg-[var(--border2)] text-[var(--text2)] hover:text-[var(--text)] font-bold text-xs cursor-pointer"
+                title="Pular sem registrar (S) — fica marcado como pulado"
+              >
+                Pular (S)
+              </button>
             </div>
           </div>
         )}
@@ -1375,6 +1314,7 @@ export default function LancamentoApp({
           <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">C</kbd> Copiar Matrícula</span>
           <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">Enter</kbd> Confirmar</span>
           <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">P</kbd> Pendente</span>
+          <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">S</kbd> Pular</span>
           <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">A</kbd> Marcar Todos</span>
           <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">← / →</kbd> Navegar</span>
         </div>
@@ -1667,49 +1607,163 @@ export default function LancamentoApp({
               </button>
             </div>
 
+            <div className="flex flex-col gap-2 mb-2">
+              <input
+                type="text"
+                value={listaBusca}
+                onChange={(e) => setListaBusca(e.target.value)}
+                placeholder="Buscar nome ou matrícula"
+                className="w-full p-2 text-xs rounded-lg bg-[var(--bg)] border border-[var(--border2)] outline-none"
+              />
+              <div className="flex gap-1 flex-wrap">
+                {([
+                  ["todos", `Todos (${resumo.total})`],
+                  ["afazer", `A fazer (${resumo.afazer})`],
+                  ["pulado", `Pulados (${resumo.pulados})`],
+                  ["parcial", `Parciais (${resumo.parciais})`],
+                  ["pendencia", `Pendências (${resumo.pendencias})`],
+                  ["lancado", `Lançados (${resumo.lancados - resumo.parciais})`],
+                ] as ["todos" | Situacao, string][]).map(([k, rot]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setListaFiltro(k)}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${listaFiltro === k ? "bg-blue-600 text-white border-blue-600" : "bg-[var(--bg)] text-[var(--text2)] border-[var(--border2)]"}`}
+                  >
+                    {rot}
+                  </button>
+                ))}
+              </div>
+              {resumo.pulados > 0 && (
+                <button
+                  type="button"
+                  onClick={() => { const i = proximoPorFazer(resumo.infos, currentQueue.idx, ["pulado"]); if (i >= 0) jumpToQueueIndex(i); }}
+                  className="self-start px-2.5 py-1 rounded-lg text-[11px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30 cursor-pointer"
+                >
+                  ↩ Ir para o próximo pulado
+                </button>
+              )}
+            </div>
+
             <div className="flex-1 overflow-y-auto divide-y divide-[var(--border2)] pr-1">
-              {currentQueue.fila.map((s, i) => {
-                const isDone = i < currentQueue.idx;
+              {currentQueue.fila.map((s, i) => ({ s, i, info: resumo.infos[i] }))
+                .filter(({ s, info }) => (listaFiltro === "todos" || info?.situacao === listaFiltro) && buscaBate(listaBusca, [s.nome], s.matricula))
+                .map(({ s, i, info }) => {
                 const isCurrent = i === currentQueue.idx;
                 const ce = findCasoEspecial(s.matricula, casosEspeciaisList);
+                const sit = info?.situacao || "afazer";
+                const corSit: Record<Situacao, string> = {
+                  lancado: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                  parcial: "bg-blue-500/15 text-blue-700 dark:text-blue-300",
+                  pendencia: "bg-red-500/15 text-red-700 dark:text-red-300",
+                  pulado: "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+                  afazer: "text-[var(--text2)]",
+                };
                 return (
                   <div
                     key={i}
                     onClick={() => jumpToQueueIndex(i)}
                     className={`p-3 flex items-center justify-between gap-3 cursor-pointer rounded-xl transition-all ${
-                      isCurrent 
-                        ? 'bg-blue-500/10 border border-blue-500/40 text-[var(--text)]' 
-                        : isDone 
-                          ? 'opacity-60 hover:opacity-100 hover:bg-[var(--bg)]' 
-                          : 'hover:bg-[var(--bg)]'
+                      isCurrent ? 'bg-blue-500/10 border border-blue-500/40' : 'hover:bg-[var(--bg)]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="font-mono text-xs font-bold text-[var(--text2)] w-5 text-center">{i + 1}</span>
+                      <span className="font-mono text-xs font-bold text-[var(--text2)] w-7 text-center">{i + 1}</span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-bold text-xs text-[var(--text)] truncate">{s.nome}</span>
+                          <span className={`font-bold text-xs truncate ${sit === "lancado" ? "text-[var(--text2)]" : "text-[var(--text)]"}`}>{s.nome}</span>
                           {ce && (
-                            <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-amber-500 text-white shadow-2xs flex-shrink-0">
-                              ⭐ {ce.motivo}
-                            </span>
+                            <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-amber-500 text-white flex-shrink-0">⭐ {ce.motivo}</span>
                           )}
                         </div>
                         <div className="font-mono text-[10px] text-[var(--text2)]">{formatMatricula(s.matricula)} · {s.ocorrencias.length} oc.</div>
                       </div>
                     </div>
-                    <div>
-                      {isDone ? (
-                        <CheckCheck size={16} className="text-emerald-500" />
-                      ) : isCurrent ? (
-                        <span className="px-2 py-0.5 bg-blue-600 text-white rounded text-[9px] font-black uppercase">Atual</span>
-                      ) : (
-                        <span className="text-[10px] text-[var(--text2)]">Pendente</span>
-                      )}
+                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                      {isCurrent && <span className="px-2 py-0.5 bg-blue-600 text-white rounded text-[9px] font-black uppercase">Atual</span>}
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${corSit[sit]}`}>
+                        {sit === "parcial" ? `Parcial ${info.ocLancadas.length}/${s.ocorrencias.length}` : ROTULO_SITUACAO[sit]}
+                      </span>
                     </div>
                   </div>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* JANELA: ENTER SEM NENHUMA OCORRÊNCIA MARCADA */}
+      {semMarcaModal && currentQueueServer && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setSemMarcaModal(false)}>
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-5 max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
+            <h3 className="text-base font-black text-[var(--text)] flex items-center gap-2 mb-1">
+              <AlertTriangle size={18} className="text-amber-500" /> Nenhuma ocorrência marcada
+            </h3>
+            <p className="text-xs text-[var(--text2)] mb-3">
+              {officialServer?.nome} tem {currentQueueServer.ocorrencias.length - (infoAtual?.ocLancadas.length || 0)} ocorrência(s) por lançar.
+            </p>
+            <div className="flex flex-col gap-1.5 mb-4">
+              {currentQueueServer.ocorrencias.filter((_, j) => !(infoAtual?.ocLancadas || []).includes(j)).map((o, j) => (
+                <div key={j} className="text-xs px-3 py-2 rounded-lg border border-[var(--border2)] bg-[var(--bg)]">
+                  <span className="font-bold text-[var(--text)]">{o.tipo}</span>
+                  {o.data && <span className="text-[var(--text2)] font-mono"> · {textoDiasOcorrencia(o)}</span>}
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <button type="button" autoFocus onClick={marcarTodasELancar} className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm cursor-pointer">
+                Marcar todas e lançar (Enter)
+              </button>
+              <button type="button" onClick={() => setSemMarcaModal(false)} className="px-4 py-2.5 rounded-xl border border-[var(--border2)] bg-[var(--bg)] text-[var(--text2)] font-bold text-xs cursor-pointer">
+                Voltar (Esc)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* JANELA: PENDÊNCIA COM MOTIVOS PRONTOS */}
+      {pendModal && currentQueueServer && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setPendModal(false)}>
+          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-5 max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
+            <h3 className="text-base font-black text-[var(--text)] mb-1">Por que não deu para lançar?</h3>
+            <p className="text-xs text-[var(--text2)] mb-3">{officialServer?.nome} vai para as pendências.</p>
+            <div className="flex flex-wrap gap-1.5 mb-3">
+              {MOTIVOS_PENDENCIA.map((m, k) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => salvarPendencia(m)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--border2)] bg-[var(--bg)] hover:border-amber-500/50 hover:bg-amber-500/10 text-xs font-bold text-[var(--text)] cursor-pointer"
+                >
+                  {m} <span className="text-[var(--text2)] font-mono">{k + 1}</span>
+                </button>
+              ))}
+            </div>
+            <input
+              type="text"
+              value={pendMotivo}
+              onChange={(e) => setPendMotivo(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && pendMotivo.trim()) { e.preventDefault(); salvarPendencia(pendMotivo); }
+                else if (e.key === "Escape") setPendModal(false);
+              }}
+              placeholder="Outro motivo (Enter para salvar)"
+              className="w-full p-2.5 text-sm rounded-xl bg-[var(--bg)] border border-[var(--border2)] outline-none mb-3"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => salvarPendencia(pendMotivo)}
+                disabled={!pendMotivo.trim()}
+                className="flex-1 py-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-bold text-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Mover para pendências
+              </button>
+              <button type="button" onClick={() => setPendModal(false)} className="px-4 py-2.5 rounded-xl border border-[var(--border2)] bg-[var(--bg)] text-[var(--text2)] font-bold text-xs cursor-pointer">
+                Cancelar (Esc)
+              </button>
             </div>
           </div>
         </div>
@@ -1745,6 +1799,10 @@ export default function LancamentoApp({
               <div className="flex justify-between p-2 rounded-lg bg-[var(--bg)] border border-[var(--border2)]">
                 <span className="font-semibold text-[var(--text)]">Marcar Pendente</span>
                 <kbd className="font-mono font-bold px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)]">P</kbd>
+              </div>
+              <div className="flex justify-between p-2 rounded-lg bg-[var(--bg)] border border-[var(--border2)]">
+                <span className="font-semibold text-[var(--text)]">Pular (fica marcado como pulado)</span>
+                <kbd className="font-mono font-bold px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)]">S</kbd>
               </div>
               <div className="flex justify-between p-2 rounded-lg bg-[var(--bg)] border border-[var(--border2)]">
                 <span className="font-semibold text-[var(--text)]">Marcar / Desmarcar Todos</span>
