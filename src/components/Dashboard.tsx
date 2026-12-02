@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { sessaoAtual } from "../lib/balcaoSessao.js";
 import { periodoAfastamento, eventosDoDia } from "../lib/vidaFuncional.js";
-import { diasDesdeBackup, precisaLembrarBackup, baixarBackup } from "../lib/backupLembrete.js";
+import { diasDesdeBackup, precisaLembrarBackup, baixarBackup, adiarLembreteBackup } from "../lib/backupLembrete.js";
 import { AppState } from "../types.js";
-import { getLocalDateIso, toYmdDate } from "../lib/utils.js";
+import { getLocalDateIso, toYmdDate, buscaBate, normalizarTexto } from "../lib/utils.js";
 import { 
   Users, Building2, Clock, UserCheck, TrendingUp, PlusCircle, 
   Search, ListTodo, AlertOctagon, PlayCircle, Palmtree, CalendarCheck, Stethoscope, CheckCircle2, Gift,
@@ -180,10 +180,7 @@ export default function Dashboard({ state, updateState, onToast, setActiveTab, s
   const filteredServers = searchTerm.trim() === ""
     ? []
     : (state.servidores || [])
-        .filter(s => 
-          (s?.nome || "").toLowerCase().includes(searchTerm.toLowerCase()) || 
-          String(s?.matricula || "").includes(searchTerm)
-        )
+        .filter(s => buscaBate(searchTerm, [s?.nome || ""], s?.matricula || ""))
         .slice(0, 6);
 
   const iniciarConferenciaAvulsaRapida = () => {
@@ -254,6 +251,7 @@ export default function Dashboard({ state, updateState, onToast, setActiveTab, s
   const rascunhosHoje = (() => { try { return Object.values<any>(JSON.parse(lerLS("ngpesp_prod_rascunhos") || "{}")).filter(r => r?.data === hoje).length; } catch (_) { return 0; } })();
   const diasBackup = diasDesdeBackup();
   const [lembrarBackup, setLembrarBackup] = useState(precisaLembrarBackup());
+  const pendentesAfasSisref = (state.afastamentos || []).filter(a => a && a.sisref !== "sim" && a.sisref !== "naoPrecisa").length;
 
   return (
     <div className="space-y-6 pb-12 animate-fade-in">
@@ -266,12 +264,28 @@ export default function Dashboard({ state, updateState, onToast, setActiveTab, s
         <div className="text-3xl font-mono font-black tabular-nums text-[var(--text)]">{horaFormatada}</div>
       </div>
 
-      {lembrarBackup && (
-        <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
-          <span className="text-xs font-bold text-amber-800 dark:text-amber-200">
-            {diasBackup === null ? "Você ainda não baixou um backup neste computador." : `Seu último backup foi baixado há ${diasBackup} dias.`} Leva um segundo e protege seus dados.
+      {pendentesAfasSisref > 0 && (
+        <button
+          type="button"
+          onClick={irParaVidaFuncional}
+          className="w-full text-left rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 flex items-center justify-between gap-3 flex-wrap hover:bg-red-500/15 transition-colors"
+        >
+          <span className="text-xs font-bold text-red-700 dark:text-red-300">
+            ⚠ Você tem {pendentesAfasSisref} afastamento(s) seu(s) ainda não lançado(s) no SISREF.
           </span>
-          <button type="button" onClick={() => { baixarBackup(state); setLembrarBackup(false); onToast("Backup baixado.", "ok"); }} className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">Baixar backup agora</button>
+          <span className="text-xs font-bold text-red-700 dark:text-red-300">Ver na Vida Funcional →</span>
+        </button>
+      )}
+
+      {lembrarBackup && (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--bg)] px-3 py-2 flex items-center justify-between gap-3 flex-wrap">
+          <span className="text-[11px] font-semibold text-[var(--text2)]">
+            💾 {diasBackup === null ? "Nenhum backup baixado neste computador." : `Último backup baixado há ${diasBackup} dias.`} Os dados já estão na nuvem; o arquivo é uma cópia extra.
+          </span>
+          <span className="flex gap-2">
+            <button type="button" onClick={() => { adiarLembreteBackup(); setLembrarBackup(false); }} className="px-2.5 py-1 rounded-lg text-[var(--text2)] hover:bg-[var(--surface)] text-[11px] font-bold">Lembrar em 7 dias</button>
+            <button type="button" onClick={() => { baixarBackup(state); setLembrarBackup(false); onToast("Backup baixado.", "ok"); }} className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold">Baixar backup</button>
+          </span>
         </div>
       )}
 
@@ -370,15 +384,17 @@ export default function Dashboard({ state, updateState, onToast, setActiveTab, s
                       <div>
                         <div className="font-semibold group-hover:text-[var(--blue-mid)]">{s.nome}</div>
                         <div className="text-xs font-mono text-[var(--text2)]">{s.matricula}</div>
+                        {s.lotacao && <div className="text-[10px] uppercase text-[var(--text2)] mt-0.5">{s.lotacao}</div>}
                       </div>
                       <button 
                         onClick={() => {
-                          onToast(`Abrindo ${s.nome}...`, "info");
-                          setActiveTab('vida');
+                          navigator.clipboard.writeText(String(s.matricula));
+                          onToast(`Matrícula ${s.matricula} copiada`, "info");
                         }}
-                        className="text-xs px-5 py-2 bg-[var(--blue-light)] text-[var(--blue-mid)] rounded-xl hover:bg-[var(--blue-mid)] hover:text-white transition-all font-bold"
+                        title={`Copiar a matrícula de ${s.nome}`}
+                        className="text-xs px-4 py-2 bg-[var(--blue-light)] text-[var(--blue-mid)] rounded-xl hover:bg-[var(--blue-mid)] hover:text-white transition-all font-bold shrink-0"
                       >
-                        Conferir
+                        Copiar mat.
                       </button>
                     </div>
                   ))
@@ -575,7 +591,7 @@ export default function Dashboard({ state, updateState, onToast, setActiveTab, s
                   Comparação do Último Lote Importado
                 </h3>
               </div>
-              <button 
+              <button title="Fechar" aria-label="Fechar" 
                 onClick={() => {
                   setShowCompareModal(false);
                   setModalSearchTerm("");
@@ -672,12 +688,7 @@ export default function Dashboard({ state, updateState, onToast, setActiveTab, s
                         </div>
                         <div className="max-h-[250px] overflow-y-auto divide-y divide-[var(--border)]">
                           {absentServers
-                            .filter(s => 
-                              s.nome.toLowerCase().includes(modalSearchTerm.toLowerCase()) || 
-                              s.matricula.includes(modalSearchTerm) ||
-                              s.cargo.toLowerCase().includes(modalSearchTerm.toLowerCase()) ||
-                              s.lotacao.toLowerCase().includes(modalSearchTerm.toLowerCase())
-                            )
+                            .filter(s => buscaBate(modalSearchTerm, [s.nome, s.cargo, s.lotacao], s.matricula))
                             .map(s => (
                               <div key={s.matricula} className="grid grid-cols-12 p-2.5 text-xs hover:bg-slate-50 dark:hover:bg-slate-900/20 transition-colors items-center">
                                 <div className="col-span-3 font-mono font-bold text-[var(--text)]">{s.matricula}</div>
@@ -700,12 +711,7 @@ export default function Dashboard({ state, updateState, onToast, setActiveTab, s
                               </div>
                             ))}
 
-                          {absentServers.filter(s => 
-                            s.nome.toLowerCase().includes(modalSearchTerm.toLowerCase()) || 
-                            s.matricula.includes(modalSearchTerm) ||
-                            s.cargo.toLowerCase().includes(modalSearchTerm.toLowerCase()) ||
-                            s.lotacao.toLowerCase().includes(modalSearchTerm.toLowerCase())
-                          ).length === 0 && (
+                          {absentServers.filter(s => buscaBate(modalSearchTerm, [s.nome, s.cargo, s.lotacao], s.matricula)).length === 0 && (
                             <div className="p-8 text-center text-xs text-[var(--text2)]">
                               Nenhum servidor ausente corresponde aos termos da pesquisa.
                             </div>

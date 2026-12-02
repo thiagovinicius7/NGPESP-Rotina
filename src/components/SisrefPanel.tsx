@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { AppState, Server, HistoryEntry, QueueServer, QueueOcorrencia } from "../types.js";
 import { atualizarProdutividadeSisref } from "../lib/produtividadeSisref.js";
+import { ordenarFilas, padronizarNomeFila, sugerirProximaFila, filaConcluida } from "../lib/filas.js";
 import { lerTextoSisref, servidoresSelecionados, colocarNaFilaAtiva, progressoFilaAtiva, contarDiasParaAtualizar, atualizarDiasNaFilaAtiva } from "../lib/sisrefImport.js";
-import { getLocalDateIso, toYmdDate, cleanTipoName, getOccurrenceRuleAlert, findCasoEspecial, extrairPeriodoSisref, textoDiasOcorrencia } from "../lib/utils.js";
+import { getLocalDateIso, toYmdDate, cleanTipoName, getOccurrenceRuleAlert, findCasoEspecial, extrairPeriodoSisref, textoDiasOcorrencia, buscaBate, normalizarTexto } from "../lib/utils.js";
 import ModalCasosEspeciais from "./ModalCasosEspeciais.js";
 import { 
   Building2, ListTodo, MessageSquareQuote, Search, UserCheck, 
@@ -49,7 +50,7 @@ const formatMatricula = (m: any): string => {
   if (/^\d+$/.test(clean) && clean.length > 0 && clean.length < 8) {
     clean = clean.padStart(8, "0");
   }
-  return clean;
+  return clean.toUpperCase();
 };
 
 const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server[] = []): { matricula: string; nome: string } => {
@@ -123,6 +124,13 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
 
   const casosEspeciaisList = state.config?.casosEspeciais || state.casosEspeciais || [];
 
+  // Servidores cedidos ficam fora da conferência por setor (mesma regra da fila avulsa)
+  const cedidosNorm = React.useMemo(
+    () => new Set((state.config?.matriculasCedidos || []).map(m => normalizeMatricula(m)).filter(Boolean)),
+    [state.config?.matriculasCedidos]
+  );
+  const ehCedido = (mat: any) => cedidosNorm.has(normalizeMatricula(mat));
+
   // Respostas Sub-tab state
   const [respBusca, setRespBusca] = useState("");
   const [respForm, setRespForm] = useState<{ idx: number; nome: string; texto: string } | null>(null);
@@ -136,15 +144,16 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
     const conferidosHoje = new Set(
       state.historico
         .filter(h => h.ts && toYmdDate(h.ts) === hoje)
-        .map(h => h.mat)
+        .map(h => normalizeMatricula(h.mat))
     );
 
     state.servidores.forEach(s => {
+      if (ehCedido(s.matricula)) return;
       const cod = String(s.codLotacao || "").trim() || String(s.lotacao || "").trim() || "Sem setor";
       const nom = String(s.lotacao || "").trim();
       const nomeValido = (nom && nom !== cod) ? nom : "";
       
-      const isConferido = conferidosHoje.has(s.matricula);
+      const isConferido = conferidosHoje.has(normalizeMatricula(s.matricula));
 
       if (!map[cod]) {
         map[cod] = { codigo: cod, nome: nomeValido, total: 0, conferidos: 0 };
@@ -158,7 +167,7 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
     });
 
     setSetoresData(Object.values(map).sort((a, b) => a.codigo.localeCompare(b.codigo, undefined, { numeric: true })));
-  }, [state.servidores, state.historico]);
+  }, [state.servidores, state.historico, cedidosNorm]);
 
   // Handle Sector Click
   const abrirSetor = (codigo: string) => {
@@ -167,7 +176,7 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
     
     const srvs = state.servidores.filter(s => {
       const cod = String(s.codLotacao || "").trim() || String(s.lotacao || "").trim() || "Sem setor";
-      return cod === codigo;
+      return cod === codigo && !ehCedido(s.matricula);
     });
 
     setSetorAtual(sData);
@@ -276,10 +285,8 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
     setShowBuscaDrop(val.trim().length >= 2);
   };
 
-  const filteredSearch = state.servidores.filter(s => 
-    s.nome.toLowerCase().includes(buscaInp.toLowerCase()) ||
-    s.matricula.includes(buscaInp)
-  ).slice(0, 10);
+  const todosEncontrados = state.servidores.filter(s => buscaBate(buscaInp, [s.nome], s.matricula));
+  const filteredSearch = todosEncontrados.slice(0, 10);
 
   const selecionarDeBusca = (s: Server) => {
     setSelectedServer(s);
@@ -564,9 +571,10 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
 
   // Queue actions
   const criarFilaQueue = () => {
-    const nome = prompt("Digite o nome da nova fila de conferência:");
+    const sugestao = sugerirProximaFila(Object.keys(state.filaAvulsa.listas));
+    const nome = prompt("Nome da nova fila de conferência (padrão MÊS/AA, ex.: SET/26):", sugestao);
     if (!nome || !nome.trim()) return;
-    const fmt = nome.trim();
+    const fmt = padronizarNomeFila(nome);
     if (state.filaAvulsa.listas[fmt]) {
       onToast("Fila já existente", "err");
       return;
@@ -592,12 +600,21 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
       return;
     }
     const ativa = state.filaAvulsa.ativa || "Padrão";
-    if (!confirm(`Deseja realmente excluir a fila "${ativa}"?`)) return;
+    const l = state.filaAvulsa.listas[ativa];
+    const total = l?.fila?.length || 0;
+    const feitos = l?.idx || 0;
+    const resumo = total > 0 ? `\n\nEla tem ${total} servidor(es), ${feitos} já conferido(s).` : "";
+    const digitado = prompt(`Excluir a fila "${ativa}" de vez? Isso não pode ser desfeito.${resumo}\n\nPara confirmar, digite o nome da fila:`);
+    if (digitado === null) return;
+    if (digitado.trim().toUpperCase() !== ativa.trim().toUpperCase()) {
+      onToast("Nome diferente — a fila não foi excluída", "info");
+      return;
+    }
 
     updateState(prev => {
       const nextListas = { ...prev.filaAvulsa.listas };
       delete nextListas[ativa];
-      const proximaAtiva = Object.keys(nextListas)[0];
+      const proximaAtiva = ordenarFilas(Object.keys(nextListas))[0];
 
       return {
         filaAvulsa: {
@@ -690,6 +707,11 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
                     placeholder="Digite para buscar..." 
                     className="w-full text-base p-3 rounded-xl outline-none"
                   />
+                  {showBuscaDrop && filteredSearch.length === 0 && (
+                    <div className="absolute top-full left-0 right-0 z-50 bg-[var(--surface)] border border-[var(--border)] rounded-xl mt-1 p-4 shadow-lg text-sm text-[var(--text2)]">
+                      Nenhum servidor encontrado para "<b>{buscaInp.trim()}</b>". Confira o nome ou a matrícula.
+                    </div>
+                  )}
                   {showBuscaDrop && filteredSearch.length > 0 && (
                     <div className="absolute top-full left-0 right-0 z-50 bg-[var(--surface)] border border-[var(--border)] rounded-xl mt-1 overflow-hidden shadow-lg max-h-60 overflow-y-auto">
                       {filteredSearch.map(s => (
@@ -701,8 +723,16 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
                           <span className="font-mono text-sm text-[var(--text2)]">{s.matricula}</span>
                           <span className="font-semibold text-sm flex-1 ml-3 text-[var(--text)]">{s.nome}</span>
                           <span className="text-xs font-medium text-[var(--blue-mid)] bg-[var(--blue-light)] px-2 py-1 rounded">{s.lotacao}</span>
+                          {ehCedido(s.matricula) && (
+                            <span className="ml-2 text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">CEDIDO</span>
+                          )}
                         </div>
                       ))}
+                      {todosEncontrados.length > filteredSearch.length && (
+                        <div className="p-2 text-center text-xs text-[var(--text2)] bg-[var(--bg)]">
+                          Mostrando {filteredSearch.length} de {todosEncontrados.length}. Digite mais letras para refinar.
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -757,6 +787,8 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
                     </button>
                     <button 
                       onClick={() => setSelectedServer(null)}
+                      title="Cancelar seleção"
+                      aria-label="Cancelar seleção"
                       className="p-3 border border-[var(--red)] text-[var(--red)] bg-[var(--surface)] hover:bg-[var(--red-light)] rounded-xl"
                     >
                       <X size={16} />
@@ -769,7 +801,7 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
               <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-6 shadow-sm">
                 <div className="flex justify-between items-center mb-3">
                   <div className="text-xs font-bold text-[var(--text2)] uppercase tracking-wider flex items-center gap-2">
-                    <Building2 size={16} /> Progresso geral
+                    <Building2 size={16} /> Conferência por setor — hoje
                   </div>
                   <span className="text-sm font-bold text-[var(--text2)]">{concluidoSetoresCount} / {totalSetoresCount} setores ({progressoPct}%)</span>
                 </div>
@@ -820,10 +852,7 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
                   />
                 </div>
                 <div className="divide-y divide-[var(--border)]">
-                  {setoresData.filter(s => 
-                    s.codigo.includes(buscaSetorInp) || 
-                    s.nome.toLowerCase().includes(buscaSetorInp.toLowerCase())
-                  ).map(s => {
+                  {setoresData.filter(s => buscaBate(buscaSetorInp, [s.nome, s.codigo])).map(s => {
                     const isDone = s.conferidos >= s.total;
                     return (
                       <div 
@@ -869,6 +898,8 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
                 <div className="flex items-center gap-4 mb-4">
                   <button 
                     onClick={voltarSetores}
+                    title="Voltar para a lista de setores"
+                    aria-label="Voltar para a lista de setores"
                     className="p-2 border border-[var(--border)] rounded-xl hover:bg-[var(--bg)] transition"
                   >
                     <ArrowLeft size={18} />
@@ -876,6 +907,15 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
                   <div className="min-w-0">
                     <h3 className="text-lg font-bold text-[var(--text)] truncate">{setorAtual.nome || "Setor sem Nome"}</h3>
                     <div className="text-xs font-semibold text-[var(--text2)] mt-0.5">Lotação: {setorAtual.codigo}</div>
+                    {(() => {
+                      const nCed = state.servidores.filter(s => {
+                        const cod = String(s.codLotacao || "").trim() || String(s.lotacao || "").trim() || "Sem setor";
+                        return cod === setorAtual.codigo && ehCedido(s.matricula);
+                      }).length;
+                      return nCed > 0 ? (
+                        <div className="text-[11px] text-amber-700 mt-0.5">{nCed} servidor(es) cedido(s) fora desta conferência</div>
+                      ) : null;
+                    })()}
                   </div>
                 </div>
                 <div className="flex justify-between text-xs font-bold text-[var(--text2)] mb-2 uppercase">
@@ -1048,9 +1088,23 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
                 onChange={(e) => updateState(prev => ({ filaAvulsa: { ...prev.filaAvulsa, ativa: e.target.value } }))}
                 className="font-bold px-3 py-1.5 rounded-lg outline-none cursor-pointer text-sm"
               >
-                {Object.keys(state.filaAvulsa.listas).map(k => (
-                  <option key={k} value={k}>{k}</option>
-                ))}
+                {(() => {
+                  const nomes = ordenarFilas(Object.keys(state.filaAvulsa.listas));
+                  const abertas = nomes.filter(k => !filaConcluida(state.filaAvulsa.listas[k]));
+                  const fechadas = nomes.filter(k => filaConcluida(state.filaAvulsa.listas[k]));
+                  return (
+                    <>
+                      <optgroup label="Em andamento">
+                        {abertas.map(k => <option key={k} value={k}>{k}</option>)}
+                      </optgroup>
+                      {fechadas.length > 0 && (
+                        <optgroup label="Concluídas">
+                          {fechadas.map(k => <option key={k} value={k}>{k} ✓</option>)}
+                        </optgroup>
+                      )}
+                    </>
+                  );
+                })()}
               </select>
             </div>
             <div className="flex gap-2 flex-wrap items-center">
@@ -1092,8 +1146,10 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
               >
                 + Nova Fila
               </button>
+              <span className="w-px h-6 bg-[var(--border)] mx-2" aria-hidden="true" />
               <button 
                 onClick={excluirFilaQueue}
+                title="Excluir a fila ativa (pede para digitar o nome)"
                 className="text-xs font-bold bg-[var(--surface)] border border-[var(--red)] text-[var(--red)] hover:bg-[var(--red-light)] px-3 py-2 rounded-lg"
               >
                 Excluir Fila
@@ -1545,7 +1601,7 @@ const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server
             {/* List responses */}
             <div className="divide-y divide-[var(--border)]">
               {state.respostas
-                .filter(r => r.nome.toLowerCase().includes(respBusca.toLowerCase()) || r.texto.toLowerCase().includes(respBusca.toLowerCase()))
+                .filter(r => buscaBate(respBusca, [r.nome, r.texto]))
                 .map((r, i) => (
                   <div key={i} className="py-4 flex justify-between items-start gap-4 hover:bg-[var(--bg)]/10 px-2 rounded-xl">
                     <div className="min-w-0 flex-1">

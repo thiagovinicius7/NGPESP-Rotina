@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { AppState, HistoryEntry, QueueServer, LancamentoAnteriorItem } from "../types.js";
-import { getLocalDateIso, toYmdDate, cleanTipoName, getSaoPauloHour, normalizeMatricula } from "../lib/utils.js";
+import { getLocalDateIso, toYmdDate, cleanTipoName, getSaoPauloHour, normalizeMatricula, buscaBate, normalizarTexto } from "../lib/utils.js";
+import { ordenarFilas } from "../lib/filas.js";
 import ModalColarLancamentosAnteriores from "./ModalColarLancamentosAnteriores.js";
 import { AtividadeLancamento, ProdutividadeDia } from "../types.js";
 import { situacaoTurno, labelSituacao, qtdNum } from "../lib/produtividade.js";
@@ -687,13 +688,7 @@ export default function RelatorioPanel({ state, updateState, onToast, onNavigate
 
       // 3. Search text
       if (filtroBusca.trim()) {
-        const query = filtroBusca.toLowerCase().trim();
-        const matchName = item.nome.toLowerCase().includes(query);
-        const matchMat = item.matricula.toLowerCase().includes(query);
-        const matchSetor = item.setor.toLowerCase().includes(query);
-        const matchTipo = item.tipo.toLowerCase().includes(query);
-        const matchData = item.dataOcorrencia.toLowerCase().includes(query);
-        if (!matchName && !matchMat && !matchSetor && !matchTipo && !matchData) {
+        if (!buscaBate(filtroBusca, [item.nome, item.setor, item.tipo, item.dataOcorrencia], item.matricula)) {
           return false;
         }
       }
@@ -931,13 +926,7 @@ export default function RelatorioPanel({ state, updateState, onToast, onNavigate
     }
 
     if (filtroBuscaSemLanc.trim()) {
-      const term = filtroBuscaSemLanc.trim().toLowerCase();
-      list = list.filter(s => 
-        s.nome.toLowerCase().includes(term) ||
-        s.matricula.includes(term) ||
-        s.cargo.toLowerCase().includes(term) ||
-        s.setor.toLowerCase().includes(term)
-      );
+      list = list.filter(s => buscaBate(filtroBuscaSemLanc, [s.nome, s.cargo, s.setor], s.matricula));
     }
 
     // Sort list
@@ -1426,7 +1415,7 @@ export default function RelatorioPanel({ state, updateState, onToast, onNavigate
     return (state.historico || [])
       .map((h, idx) => ({ h, idx }))
       .filter(({ h }) => h && h.ts && (confMes === "todos" || toYmdDate(h.ts).startsWith(confMes)))
-      .filter(({ h }) => !q || `${h.nome} ${h.mat} ${lotacaoDe(h.mat, h.setor)}`.toLowerCase().includes(q))
+      .filter(({ h }) => !q || buscaBate(q, [h.nome, lotacaoDe(h.mat, h.setor)], h.mat))
       .sort((a, b) => String(b.h.ts).localeCompare(String(a.h.ts)));
   }, [state.historico, confMes, confBusca, srvPorMat]);
 
@@ -2005,7 +1994,7 @@ export default function RelatorioPanel({ state, updateState, onToast, onNavigate
                     {Object.keys(state.filaAvulsa?.listas || {}).length > 0 && (
                       <div className="mt-2 flex flex-wrap items-center gap-1">
                         <span className="text-[10px] text-[var(--text2)] font-bold mr-1">Filas existentes:</span>
-                        {Object.keys(state.filaAvulsa?.listas || {}).map(nome => (
+                        {ordenarFilas(Object.keys(state.filaAvulsa?.listas || {})).map(nome => (
                           <button
                             key={nome}
                             type="button"

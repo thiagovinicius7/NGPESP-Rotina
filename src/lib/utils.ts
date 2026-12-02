@@ -3,6 +3,38 @@ import { saveSnapshotToIDB, safeLocalStorageSet } from "./idbStorage.js";
 import { juntarDiaProdutividade } from "./produtividade.js";
 
 /**
+ * Normaliza texto para busca: sem acentos, minúsculo, espaços simples.
+ * "João" → "joao", "LICENÇA" → "licenca".
+ */
+export function normalizarTexto(t: any): string {
+  return String(t ?? "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Verifica se a busca bate com algum dos campos.
+ * - Ignora acentos e maiúsculas/minúsculas.
+ * - Cada palavra da busca precisa aparecer em algum campo ("jose souza" acha "JOSE ... DE SOUZA").
+ * - Se a busca parece matrícula (dígitos, com ou sem X, hífen ou ponto), compara também a
+ *   matrícula sem pontuação e sem zeros à esquerda ("139603-x" acha "0139603X").
+ */
+export function buscaBate(q: string, campos: any[], matricula?: any): boolean {
+  const qn = normalizarTexto(q);
+  if (!qn) return true;
+  if (matricula !== undefined && matricula !== null && /^[\d.\-\s]*\d[\d.\-\s]*x?$/i.test(qn)) {
+    const qMat = qn.replace(/[^0-9x]/g, "").replace(/^0+/, "");
+    const mat = String(matricula).toLowerCase().replace(/[^0-9x]/g, "").replace(/^0+/, "");
+    if (qMat && mat.includes(qMat)) return true;
+  }
+  const alvo = normalizarTexto([...campos, matricula ?? ""].join(" "));
+  return qn.split(" ").every(p => alvo.includes(p));
+}
+
+/**
  * Standardizes server matricula by trimming, removing non-alphanumeric chars,
  * padding with leading zeros up to 8 chars if numeric, and lowercasing.
  */
@@ -25,7 +57,7 @@ export function formatMatricula(m: any): string {
   if (/^\d+$/.test(clean) && clean.length > 0 && clean.length < 8) {
     clean = clean.padStart(8, "0");
   }
-  return clean;
+  return clean.toUpperCase();
 }
 
 /**

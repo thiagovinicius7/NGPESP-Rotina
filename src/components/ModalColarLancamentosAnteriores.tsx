@@ -148,7 +148,7 @@ Atestado Médico (até 3 dias)	01234567 - Maria da Silva Exemplo	Anexado	Rejeita
               </p>
             </div>
           </div>
-          <button
+          <button title="Fechar" aria-label="Fechar"
             onClick={onClose}
             className="w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--bg)] transition"
           >

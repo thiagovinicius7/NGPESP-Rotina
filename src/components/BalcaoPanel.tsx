@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { AppState, AtividadeLancamento, ProdutividadeDia, SessaoBalcao, TopicoBalcao } from "../types.js";
 import { getSnapshotsFromIDB } from "../lib/idbStorage.js";
 import { sessaoAtual, gravarSessaoNoEstado, encerrarSessaoNoEstado } from "../lib/balcaoSessao.js";
-import { getLocalDateIso, getSaoPauloHour, toYmdDate } from "../lib/utils.js";
+import { getLocalDateIso, getSaoPauloHour, toYmdDate, buscaBate, normalizarTexto } from "../lib/utils.js";
 import { diaVazio, novoIdAtividade } from "../lib/produtividade.js";
 import { 
   PhoneCall, Play, Check, BookOpen, Plus, Search, 
@@ -246,10 +246,7 @@ export default function BalcaoPanel({ state, updateState, onToast, onIrProdutivi
     onToast("Item removido do FAQ", "info");
   };
 
-  const filteredFaq = state.faq.filter(f => 
-    f.titulo.toLowerCase().includes(faqBusca.toLowerCase()) || 
-    f.resposta.toLowerCase().includes(faqBusca.toLowerCase())
-  );
+  const filteredFaq = state.faq.filter(f => buscaBate(faqBusca, [f.titulo, f.resposta]));
 
   return (
     <div className="flex flex-col gap-6">
@@ -340,8 +337,8 @@ export default function BalcaoPanel({ state, updateState, onToast, onIrProdutivi
                           className="flex-1 min-w-0 p-1.5 text-sm rounded-lg border border-[var(--border2)] bg-[var(--surface)]"
                           autoFocus
                         />
-                        <button onClick={salvarEdicaoTopico} className="px-2 text-xs font-bold rounded-lg bg-emerald-600 text-white"><Check size={13} /></button>
-                        <button onClick={() => setEditTopico(null)} className="px-2 text-xs font-bold rounded-lg border border-[var(--border2)] text-[var(--text2)]"><X size={13} /></button>
+                        <button title="Confirmar" aria-label="Confirmar" onClick={salvarEdicaoTopico} className="px-2 text-xs font-bold rounded-lg bg-emerald-600 text-white"><Check size={13} /></button>
+                        <button title="Fechar" aria-label="Fechar" onClick={() => setEditTopico(null)} className="px-2 text-xs font-bold rounded-lg border border-[var(--border2)] text-[var(--text2)]"><X size={13} /></button>
                       </div>
                     ) : (
                       <>
@@ -530,7 +527,7 @@ export default function BalcaoPanel({ state, updateState, onToast, onIrProdutivi
                   </div>
                   <div className="flex items-center gap-3">
                     <div className="flex gap-1">
-                      <button 
+                      <button title="Editar" aria-label="Editar" 
                         onClick={(e) => {
                           e.stopPropagation();
                           setFaqForm({ idx: listIdx, titulo: f.titulo, resposta: f.resposta });
@@ -539,7 +536,7 @@ export default function BalcaoPanel({ state, updateState, onToast, onIrProdutivi
                       >
                         <Edit size={11} />
                       </button>
-                      <button 
+                      <button title="Excluir" aria-label="Excluir" 
                         onClick={(e) => {
                           e.stopPropagation();
                           excluirFAQ(listIdx);

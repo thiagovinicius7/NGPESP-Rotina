@@ -385,6 +385,16 @@ export function useSyncState(onToast: (msg: string, type?: 'ok' | 'err' | 'info'
 
   // Force Push THIS device's data to cloud immediately
   const forcePushThisDeviceToCloud = async () => {
+    // Proteção: este botão SUBSTITUI a nuvem pelos dados deste computador.
+    const localTs = Number(localStorage.getItem(LOCAL_TIMESTAMP_KEY)) || 0;
+    const quando = localTs ? new Date(localTs).toLocaleString("pt-BR") : "desconhecida";
+    const ok = window.confirm(
+      "Isto SUBSTITUI o que está na nuvem pelos dados deste computador.\n\n" +
+      `Última gravação registrada neste computador: ${quando}.\n\n` +
+      "Use só se este computador tem os dados mais novos. Se trabalhou em outro aparelho depois, " +
+      "cancele e use \"Baixar dados da nuvem\".\n\nContinuar?"
+    );
+    if (!ok) return;
     setSyncing(true);
     try {
       const currentState = stateRef.current;

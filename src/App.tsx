@@ -360,58 +360,54 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
         
         {/* SIDEBAR TABS */}
         <nav 
-          onWheel={(e) => {
-            if (e.deltaY !== 0 && window.innerWidth < 1024) {
-              e.currentTarget.scrollLeft += e.deltaY;
-            }
-          }}
-          className="flex lg:flex-col lg:w-56 overflow-x-auto whitespace-nowrap lg:whitespace-normal gap-1.5 p-2 bg-[var(--border)]/40 border border-[var(--border)] rounded-2xl lg:self-start lg:sticky lg:top-24 select-none flex-shrink-0 w-full lg:w-auto transition-all pb-3 lg:pb-2"
+          aria-label="Seções do sistema"
+          className="flex flex-wrap lg:flex-nowrap lg:flex-col lg:w-56 gap-1.5 p-2 bg-[var(--border)]/40 border border-[var(--border)] rounded-2xl lg:self-start lg:sticky lg:top-24 select-none flex-shrink-0 w-full lg:w-auto transition-all lg:pb-2"
         >
           <button 
             onClick={() => setActiveTab('dashboard')}
-            className={`flex-shrink-0 lg:flex-none py-3 px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'dashboard' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
+            className={`flex-grow sm:flex-grow-0 lg:flex-none py-2.5 px-3 lg:py-3 lg:px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'dashboard' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
           >
             <LayoutDashboard size={18} /> Início
           </button>
           <button 
             onClick={() => setActiveTab('sisref')}
-            className={`flex-shrink-0 lg:flex-none py-3 px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'sisref' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
+            className={`flex-grow sm:flex-grow-0 lg:flex-none py-2.5 px-3 lg:py-3 lg:px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'sisref' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
           >
             <ClipboardCheck size={18} /> SISREF
           </button>
           <button 
             onClick={() => setActiveTab('sigrh')}
-            className={`flex-shrink-0 lg:flex-none py-3 px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'sigrh' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
+            className={`flex-grow sm:flex-grow-0 lg:flex-none py-2.5 px-3 lg:py-3 lg:px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'sigrh' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
           >
             <CalendarDays size={18} /> SIGRH
           </button>
           <button 
             onClick={() => setActiveTab('produtividade')}
-            className={`flex-shrink-0 lg:flex-none py-3 px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'produtividade' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
+            className={`flex-grow sm:flex-grow-0 lg:flex-none py-2.5 px-3 lg:py-3 lg:px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'produtividade' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
           >
             <TrendingUp size={18} /> Produtividade
           </button>
           <button 
             onClick={() => setActiveTab('balcao')}
-            className={`flex-shrink-0 lg:flex-none py-3 px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'balcao' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
+            className={`flex-grow sm:flex-grow-0 lg:flex-none py-2.5 px-3 lg:py-3 lg:px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'balcao' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
           >
             <HelpCircle size={18} /> Balcão
           </button>
           <button 
             onClick={() => setActiveTab('relatorio')}
-            className={`flex-shrink-0 lg:flex-none py-3 px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'relatorio' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
+            className={`flex-grow sm:flex-grow-0 lg:flex-none py-2.5 px-3 lg:py-3 lg:px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'relatorio' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
           >
             <BarChart3 size={18} /> Relatórios
           </button>
           <button 
             onClick={() => setActiveTab('vida')}
-            className={`flex-shrink-0 lg:flex-none py-3 px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'vida' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
+            className={`flex-grow sm:flex-grow-0 lg:flex-none py-2.5 px-3 lg:py-3 lg:px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'vida' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
           >
             <Contact size={18} /> Vida Funcional
           </button>
           <button 
             onClick={() => setActiveTab('importar')}
-            className={`flex-shrink-0 lg:flex-none py-3 px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'importar' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
+            className={`flex-grow sm:flex-grow-0 lg:flex-none py-2.5 px-3 lg:py-3 lg:px-4 text-xs font-bold rounded-xl flex items-center justify-center lg:justify-start gap-2.5 transition-all cursor-pointer whitespace-nowrap ${activeTab === 'importar' ? 'bg-[var(--surface)] text-[var(--blue)] border border-[var(--border)] shadow-xs' : 'text-[var(--text2)] hover:bg-[var(--surface)]/30'}`}
           >
             <Wrench size={18} /> Manutenção
           </button>
@@ -521,7 +517,7 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
                   </p>
                 </div>
               </div>
-              <button
+              <button title="Fechar" aria-label="Fechar"
                 type="button"
                 onClick={() => setShowCloudModal(false)}
                 className="p-1.5 rounded-xl text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--bg)] cursor-pointer"
@@ -799,7 +795,7 @@ export default function App() {
 
         <div className="mt-8 pt-6 border-t border-[var(--border2)] flex items-center justify-between text-[11px] text-[var(--text2)] font-semibold">
           <span>Acesso restrito</span>
-          <span className="font-mono text-[var(--blue-mid)]">v5.0</span>
+          <span className="font-mono text-[var(--blue-mid)]">v5.1</span>
         </div>
       </div>
     </div>
