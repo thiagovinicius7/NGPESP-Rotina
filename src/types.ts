@@ -122,6 +122,8 @@ export interface QueueServer {
 export interface QueueList {
   fila: QueueServer[];
   idx: number;
+  /** Até onde a fila já foi percorrida (para saber quem foi pulado mesmo depois de voltar). */
+  maxIdx?: number;
 }
 
 export interface QueueState {
