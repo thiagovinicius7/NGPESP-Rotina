@@ -274,7 +274,8 @@ export default function LancamentoApp({
       nextOcs[ocIdx] = { 
         ...nextOcs[ocIdx], 
         checked: isNowChecked,
-        dataLancamento: isNowChecked ? new Date().toISOString() : undefined
+        dataLancamento: isNowChecked ? new Date().toISOString() : undefined,
+        ...(isNowChecked ? { rejeitado: false, dataRejeicao: undefined } : {})
       };
       nextServer.ocorrencias = nextOcs;
       nextFila[q.idx] = nextServer;
@@ -291,10 +292,32 @@ export default function LancamentoApp({
     });
   }, [updateState]);
 
+  // Marcar/desmarcar uma ocorrência como recusada no SISREF
+  const toggleOcorrenciaRecusa = useCallback((ocIdx: number) => {
+    updateState(prev => {
+      const qName = prev.filaAvulsa?.ativa || "Padrão";
+      const q = prev.filaAvulsa?.listas?.[qName];
+      if (!q || !q.fila[q.idx]) return {};
+      const nextFila = [...q.fila];
+      const nextServer = { ...nextFila[q.idx] };
+      const nextOcs = [...nextServer.ocorrencias];
+      const recusar = !nextOcs[ocIdx].rejeitado;
+      nextOcs[ocIdx] = {
+        ...nextOcs[ocIdx],
+        rejeitado: recusar,
+        dataRejeicao: recusar ? new Date().toISOString() : undefined,
+        ...(recusar ? { checked: false, dataLancamento: undefined } : {})
+      };
+      nextServer.ocorrencias = nextOcs;
+      nextFila[q.idx] = nextServer;
+      return { filaAvulsa: { ...prev.filaAvulsa, listas: { ...prev.filaAvulsa.listas, [qName]: { ...q, fila: nextFila } } } };
+    });
+  }, [updateState]);
+
   // Check or uncheck all occurrences for current server
   const toggleAllOccurrences = useCallback(() => {
     if (!currentQueueServer) return;
-    const allChecked = currentQueueServer.ocorrencias.every(o => o.checked);
+    const allChecked = currentQueueServer.ocorrencias.filter(o => !o.rejeitado).every(o => o.checked);
     updateState(prev => {
       const qName = prev.filaAvulsa?.ativa || "Padrão";
       const q = prev.filaAvulsa?.listas?.[qName];
@@ -303,7 +326,7 @@ export default function LancamentoApp({
       const nextFila = [...q.fila];
       const nextServer = { ...nextFila[q.idx] };
       const nowIso = new Date().toISOString();
-      nextServer.ocorrencias = nextServer.ocorrencias.map(o => ({
+      nextServer.ocorrencias = nextServer.ocorrencias.map(o => o.rejeitado ? o : ({
         ...o,
         checked: !allChecked,
         dataLancamento: !allChecked ? (o.dataLancamento || nowIso) : undefined
@@ -353,11 +376,11 @@ export default function LancamentoApp({
       irProximoPorFazer();
       return;
     }
-    const jaLancadas = lancarDeNovo ? [] : (infoAtual?.ocLancadas || []);
-    const novas = currentQueueServer.ocorrencias.filter((o, j) => o.checked && !jaLancadas.includes(j));
+    const jaLancadas = lancarDeNovo ? [] : (infoAtual?.ocResolvidas || []);
+    const novas = currentQueueServer.ocorrencias.filter((o, j) => (o.checked || o.rejeitado) && !jaLancadas.includes(j));
     if (currentQueueServer.ocorrencias.length > 0 && novas.length === 0) {
       // Nada marcado: abre direto a quantidade (como antes) e marca as ocorrências ao salvar
-      const pendentes = currentQueueServer.ocorrencias.filter((_, j) => !jaLancadas.includes(j)).map(o => ({ ...o, checked: true }));
+      const pendentes = currentQueueServer.ocorrencias.filter((_, j) => !jaLancadas.includes(j)).map(o => ({ ...o, checked: true, rejeitado: false }));
       abrirConfirmacao(pendentes, true);
       return;
     }
@@ -384,8 +407,10 @@ export default function LancamentoApp({
         srv.nome = confirmModal.nome;
         srv.matricula = confirmModal.mat;
         srv.ocorrencias = confirmModal.marcarTodas
-          ? srv.ocorrencias.map(oc => ({ ...oc, checked: true, dataLancamento: oc.checked ? (oc.dataLancamento || nowIso) : nowIso }))
-          : srv.ocorrencias.map(oc => oc.checked ? { ...oc, dataLancamento: oc.dataLancamento || nowIso } : oc);
+          ? srv.ocorrencias.map(oc => oc.rejeitado ? oc : ({ ...oc, checked: true, dataLancamento: oc.checked ? (oc.dataLancamento || nowIso) : nowIso }))
+          : srv.ocorrencias.map(oc => oc.checked
+              ? { ...oc, dataLancamento: oc.dataLancamento || nowIso }
+              : oc.rejeitado ? { ...oc, dataRejeicao: oc.dataRejeicao || nowIso } : oc);
         nextFila[serverIdx] = srv;
       }
 
@@ -397,11 +422,13 @@ export default function LancamentoApp({
         qtd: qtdFinal,
         ts: nowIso,
         ocorrencias: confirmModal.checkedOcs.length > 0 
-          ? confirmModal.checkedOcs.map((o: any) => o.data ? `${o.tipo} (${o.data})` : o.tipo) 
+          ? confirmModal.checkedOcs.filter((o: any) => !o.rejeitado).map((o: any) => o.data ? `${o.tipo} (${o.data})` : o.tipo) 
           : (currentQueueServer?.ocorrencias?.length 
               ? currentQueueServer.ocorrencias.map(o => o.data ? `${o.tipo} (${o.data})` : o.tipo)
               : (currentQueueServer?.tipos || []))
       };
+      const recusadasTxt = confirmModal.checkedOcs.filter((o: any) => o.rejeitado).map((o: any) => o.data ? `${o.tipo} (${o.data})` : o.tipo);
+      if (recusadasTxt.length > 0) newLog.recusadas = recusadasTxt;
 
       const historicoNovo = [newLog, ...(prev.historico || [])].slice(0, 5000);
       return {
@@ -714,6 +741,12 @@ export default function LancamentoApp({
           e.preventDefault();
           toggleAllOccurrences();
         }
+      } else if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        const num = Number(e.code.slice(5)) - 1;
+        if (currentQueueServer && currentQueueServer.ocorrencias[num]) {
+          e.preventDefault();
+          toggleOcorrenciaRecusa(num);
+        }
       } else if (e.key >= '1' && e.key <= '9') {
         const num = parseInt(e.key, 10) - 1;
         if (currentQueueServer && currentQueueServer.ocorrencias[num]) {
@@ -728,7 +761,7 @@ export default function LancamentoApp({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentQueueServer, copiarMatricula, confirmarLancamento, marcarPendente, navigateQueue, toggleAllOccurrences, toggleOcorrenciaCheck]);
+  }, [currentQueueServer, copiarMatricula, confirmarLancamento, marcarPendente, navigateQueue, toggleAllOccurrences, toggleOcorrenciaCheck, toggleOcorrenciaRecusa]);
 
   // Fullscreen toggle helper
   const toggleFullscreen = () => {
@@ -933,7 +966,7 @@ export default function LancamentoApp({
             {[
               { rot: "Servidores", v: pct(resumo.lancados, resumo.total), n: `${resumo.lancados}/${resumo.total}`, cor: "text-blue-600 dark:text-blue-400", alerta: false, acao: undefined as undefined | (() => void) },
               { rot: "Ocorrências", v: pct(resumo.ocLancadas, resumo.ocTotal), n: `${resumo.ocLancadas}/${resumo.ocTotal}`, cor: "text-emerald-600 dark:text-emerald-400", alerta: false, acao: undefined },
-              { rot: "Pulados", v: pct(resumo.pulados, resumo.total), n: `${resumo.pulados}`, cor: resumo.pulados > 0 ? "text-amber-600 dark:text-amber-400" : "text-[var(--text)]", alerta: resumo.pulados > 0, acao: resumo.pulados > 0 ? () => { setListaFiltro("pulado"); setShowQueueListDrawer(true); } : undefined },
+              { rot: "Rejeitados", v: pct(resumo.ocRecusadas, resumo.ocTotal), n: `${resumo.ocRecusadas}/${resumo.ocTotal}`, cor: resumo.ocRecusadas > 0 ? "text-red-600 dark:text-red-400" : "text-[var(--text)]", alerta: false, acao: undefined },
               { rot: "Pendências", v: pct(resumo.pendencias, resumo.total), n: `${resumo.pendencias} · ver`, cor: resumo.pendencias > 0 ? "text-red-600 dark:text-red-400" : "text-[var(--text)]", alerta: resumo.pendencias > 0, acao: () => setShowPendenciasDrawer(true) },
             ].map(c => (
               <button
@@ -982,7 +1015,7 @@ export default function LancamentoApp({
             </div>
             <h2 className="text-2xl font-black text-[var(--text)] mb-2">{resumo.pulados + resumo.parciais > 0 ? "Fim da fila — ainda falta algo" : "Fila concluída"}</h2>
             <p className="text-sm text-[var(--text2)] mb-4 leading-relaxed">
-              <strong>{resumo.lancados}</strong> de <strong>{totalServers}</strong> servidores lançados e <strong>{resumo.ocLancadas}</strong> de <strong>{resumo.ocTotal}</strong> ocorrências.
+              <strong>{resumo.lancados}</strong> de <strong>{totalServers}</strong> servidores resolvidos: <strong>{resumo.ocLancadas}</strong> ocorrências aprovadas e <strong>{resumo.ocRecusadas}</strong> rejeitadas, de <strong>{resumo.ocTotal}</strong>.
               {resumo.pendencias > 0 && <> <strong>{resumo.pendencias}</strong> em pendência.</>}
             </p>
             {resumo.pulados + resumo.parciais > 0 && (
@@ -1069,7 +1102,7 @@ export default function LancamentoApp({
               const nOc = currentQueueServer.ocorrencias.length;
               const cfg = {
                 lancado: { cls: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300", txt: `Lançado${hora ? ` em ${hora}` : ""}${infoAtual.qtdUltimo ? ` · quantidade ${infoAtual.qtdUltimo}` : ""}` },
-                parcial: { cls: "bg-blue-500/10 text-blue-700 dark:text-blue-300", txt: `Parcial · ${infoAtual.ocLancadas.length} de ${nOc} lançada(s)${hora ? ` em ${hora}` : ""}` },
+                parcial: { cls: "bg-blue-500/10 text-blue-700 dark:text-blue-300", txt: `Parcial · ${infoAtual.ocResolvidas.length} de ${nOc} resolvida(s)${hora ? ` em ${hora}` : ""}` },
                 pendencia: { cls: "bg-red-500/10 text-red-700 dark:text-red-300", txt: "Está nas pendências desta fila" },
                 pulado: { cls: "bg-amber-500/10 text-amber-800 dark:text-amber-300", txt: "Pulado — ainda não foi lançado" },
               }[infoAtual.situacao as "lancado" | "parcial" | "pendencia" | "pulado"];
@@ -1160,7 +1193,7 @@ export default function LancamentoApp({
               <div className="flex items-center justify-between mb-1">
                 <div className="text-xs font-bold text-[var(--text2)] uppercase tracking-wider flex items-center gap-1.5">
                   <CheckSquare size={14} className="text-blue-500" />
-                  Ocorrências ({currentQueueServer.ocorrencias.filter(o => o.checked).length} de {currentQueueServer.ocorrencias.length} marcada{currentQueueServer.ocorrencias.length === 1 ? "" : "s"})
+                  Ocorrências ({currentQueueServer.ocorrencias.filter(o => o.checked).length} aprovada{currentQueueServer.ocorrencias.filter(o => o.checked).length === 1 ? "" : "s"}{currentQueueServer.ocorrencias.some(o => o.rejeitado) ? ` · ${currentQueueServer.ocorrencias.filter(o => o.rejeitado).length} recusada(s)` : ""} de {currentQueueServer.ocorrencias.length})
                 </div>
                 <button
                   type="button"
@@ -1175,13 +1208,18 @@ export default function LancamentoApp({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 lg:gap-2.5">
                 {currentQueueServer.ocorrencias.map((oc, i) => {
                   const isChecked = !!oc.checked;
+                  const isRecusada = !!oc.rejeitado;
                   const jaLancada = !!infoAtual?.ocLancadas.includes(i);
+                  const jaRecusada = !!infoAtual?.ocRecusadas.includes(i);
                   const ruleAlert = getOccurrenceRuleAlert(oc.tipo, oc.data);
                   return (
-                    <label
+                    <div
                       key={i}
+                      onClick={() => toggleOcorrenciaCheck(i)}
                       className={`p-2.5 lg:p-3.5 rounded-xl border flex items-start gap-2 lg:gap-3 cursor-pointer transition-all select-none ${
-                        ruleAlert 
+                        isRecusada
+                          ? 'bg-red-500/10 border-red-500/50 text-[var(--text)]'
+                        : ruleAlert 
                           ? `${ruleAlert.cardBorderClass} ${isChecked ? 'shadow-xs' : ''}`
                           : jaLancada
                             ? 'bg-emerald-500/10 border-emerald-500/40 text-[var(--text)]'
@@ -1194,7 +1232,10 @@ export default function LancamentoApp({
                         type="checkbox"
                         checked={isChecked}
                         onChange={() => toggleOcorrenciaCheck(i)}
+                        onClick={(e) => e.stopPropagation()}
                         className="w-5 h-5 rounded mt-0.5 cursor-pointer accent-blue-600"
+                        title={`Aprovado (tecla ${i + 1})`}
+                        aria-label={`Aprovar ${oc.tipo}`}
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1216,7 +1257,8 @@ export default function LancamentoApp({
                           <div className="text-[11px] font-mono font-bold text-blue-600 dark:text-blue-400 mt-1">
                             {textoDiasOcorrencia(oc)}
                             {jaLancada && <span className="ml-1 text-emerald-600 dark:text-emerald-400 font-sans">· lançada</span>}
-                            {!jaLancada && infoAtual?.situacao === "parcial" && <span className="ml-1 text-amber-600 dark:text-amber-400 font-sans">· falta lançar</span>}
+                            {jaRecusada && <span className="ml-1 text-red-600 dark:text-red-400 font-sans">· recusada</span>}
+                            {!jaLancada && !jaRecusada && infoAtual?.situacao === "parcial" && <span className="ml-1 text-amber-600 dark:text-amber-400 font-sans">· falta lançar</span>}
                           </div>
                         ) : (
                           <div className="text-[10px] font-bold text-amber-600 dark:text-amber-400 mt-1">
@@ -1233,7 +1275,22 @@ export default function LancamentoApp({
                           </div>
                         )}
                       </div>
-                    </label>
+                      {/* Caixa vermelha: recusado no SISREF */}
+                      <label
+                        onClick={(e) => e.stopPropagation()}
+                        className={`flex flex-col items-center gap-0.5 flex-shrink-0 cursor-pointer px-1 ${isRecusada ? "text-red-600 dark:text-red-400" : "text-[var(--text2)] hover:text-red-600"}`}
+                        title={`Recusado no SISREF (Shift+${i + 1})`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isRecusada}
+                          onChange={() => toggleOcorrenciaRecusa(i)}
+                          className="w-5 h-5 rounded cursor-pointer accent-red-600"
+                          aria-label={`Recusar ${oc.tipo}`}
+                        />
+                        <span className="text-[9px] font-black uppercase">Recusar</span>
+                      </label>
+                    </div>
                   );
                 })}
               </div>
@@ -1299,6 +1356,7 @@ export default function LancamentoApp({
           <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">Enter</kbd> Confirmar</span>
           <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">P</kbd> Pendente</span>
           <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">S</kbd> Pular</span>
+          <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">Shift+1–9</kbd> Recusar</span>
           <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">A</kbd> Marcar Todos</span>
           <span><kbd className="px-1.5 py-0.5 bg-[var(--bg)] border border-[var(--border2)] rounded font-mono text-[10px]">← / →</kbd> Navegar</span>
         </div>
@@ -1666,7 +1724,7 @@ export default function LancamentoApp({
                     <div className="flex items-center gap-1.5 flex-shrink-0">
                       {isCurrent && <span className="px-2 py-0.5 bg-blue-600 text-white rounded text-[9px] font-black uppercase">Atual</span>}
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${corSit[sit]}`}>
-                        {sit === "parcial" ? `Parcial ${info.ocLancadas.length}/${s.ocorrencias.length}` : ROTULO_SITUACAO[sit]}
+                        {sit === "parcial" ? `Parcial ${info.ocResolvidas.length}/${s.ocorrencias.length}` : ROTULO_SITUACAO[sit]}
                       </span>
                     </div>
                   </div>
@@ -1757,6 +1815,10 @@ export default function LancamentoApp({
               <div className="flex justify-between p-2 rounded-lg bg-[var(--bg)] border border-[var(--border2)]">
                 <span className="font-semibold text-[var(--text)]">Pular (fica marcado como pulado)</span>
                 <kbd className="font-mono font-bold px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)]">S</kbd>
+              </div>
+              <div className="flex justify-between p-2 rounded-lg bg-[var(--bg)] border border-[var(--border2)]">
+                <span className="font-semibold text-[var(--text)]">Recusar ocorrência 1–9</span>
+                <kbd className="font-mono font-bold px-2 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)]">Shift + 1–9</kbd>
               </div>
               <div className="flex justify-between p-2 rounded-lg bg-[var(--bg)] border border-[var(--border2)]">
                 <span className="font-semibold text-[var(--text)]">Marcar / Desmarcar Todos</span>
@@ -1989,6 +2051,11 @@ export default function LancamentoApp({
               Matrícula: {confirmModal.mat} {confirmModal.setor ? `· ${confirmModal.setor}` : ""}
             </span>
             <RecentLaunchWarning historico={state.historico || []} mat={confirmModal.mat} ocorrencias={confirmModal.checkedOcs} />
+            {!confirmModal.marcarTodas && confirmModal.checkedOcs.some((o: any) => o.rejeitado) && (
+              <div className="mt-3 text-[11px] font-semibold text-[var(--text2)]">
+                {confirmModal.checkedOcs.filter((o: any) => !o.rejeitado).length} aprovada(s) e <span className="text-red-600 dark:text-red-400">{confirmModal.checkedOcs.filter((o: any) => o.rejeitado).length} recusada(s)</span> — todas contam como conferidas e na produtividade.
+              </div>
+            )}
             {confirmModal.marcarTodas && confirmModal.checkedOcs.length > 0 && (
               <div className="mt-3 text-[11px] font-semibold text-[var(--text2)]">
                 Nenhuma ocorrência estava marcada: ao salvar, {confirmModal.checkedOcs.length === 1 ? "a ocorrência será marcada" : `as ${confirmModal.checkedOcs.length} ocorrências serão marcadas`} como lançada{confirmModal.checkedOcs.length === 1 ? "" : "s"}.

@@ -16,6 +16,8 @@ export interface HistoryEntry {
   qtd: number;
   ts: string;
   ocorrencias?: string[];
+  /** Ocorrências recusadas no SISREF nesta confirmação (não são lançamentos) */
+  recusadas?: string[];
   fila?: string; // fila avulsa (ou setor) em que o lançamento foi feito
 }
 
@@ -110,6 +112,9 @@ export interface QueueOcorrencia {
   dias?: string[]; // todos os dias listados no SISREF (pode ter intervalos)
   checked: boolean;
   dataLancamento?: string;
+  /** Recusada (rejeitada) no SISREF — não conta como lançamento */
+  rejeitado?: boolean;
+  dataRejeicao?: string;
 }
 
 export interface QueueServer {
