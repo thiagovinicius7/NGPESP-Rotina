@@ -795,7 +795,7 @@ export default function App() {
 
         <div className="mt-8 pt-6 border-t border-[var(--border2)] flex items-center justify-between text-[11px] text-[var(--text2)] font-semibold">
           <span>Acesso restrito</span>
-          <span className="font-mono text-[var(--blue-mid)]">v5.2</span>
+          <span className="font-mono text-[var(--blue-mid)]">v5.3</span>
         </div>
       </div>
     </div>
