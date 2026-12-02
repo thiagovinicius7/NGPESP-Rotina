@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { AppState, Absence, PeriodoFerias, AbonoData, SeiProcess } from "../types.js";
-import { getLocalDateIso } from "../lib/utils.js";
+import { getLocalDateIso, buscaBate, normalizarTexto } from "../lib/utils.js";
 import { periodoAfastamento, diasEntre, fmtBR } from "../lib/vidaFuncional.js";
 import { copiarTexto } from "../lib/exportar.js";
 import {
@@ -219,7 +219,7 @@ export default function VidaFuncionalPanel({ state, updateState, onToast }: Prop
   const [seiEdit, setSeiEdit] = useState<{ idx: number; num: string; desc: string } | null>(null);
   const [seiBusca, setSeiBusca] = useState("");
   const seiLista = (state.sei || []).map((s, idx) => ({ s, idx }))
-    .filter(({ s }) => !seiBusca.trim() || `${s.num} ${s.desc}`.toLowerCase().includes(seiBusca.trim().toLowerCase()));
+    .filter(({ s }) => buscaBate(seiBusca, [s.num, s.desc]));
   const salvarSei = () => {
     if (!seiEdit) return;
     if (!seiEdit.num.trim()) { onToast("Informe o número do processo.", "err"); return; }

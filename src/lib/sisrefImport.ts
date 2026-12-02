@@ -152,7 +152,7 @@ function formatMatricula(m: any): string {
   if (!m) return "";
   let clean = String(m).trim().replace(/[^a-zA-Z0-9]/g, "");
   if (/^\d+$/.test(clean) && clean.length > 0 && clean.length < 8) clean = clean.padStart(8, "0");
-  return clean;
+  return clean.toUpperCase();
 }
 
 /** Matrícula e nome oficiais (do cadastro), quando o servidor é encontrado. */

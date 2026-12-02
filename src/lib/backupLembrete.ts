@@ -18,7 +18,18 @@ export function diasDesdeBackup(): number | null {
 
 export const DIAS_LEMBRETE_BACKUP = 7;
 
+const CHAVE_ADIAR = "ngpesp_backup_adiado_ate";
+
+/** "Agora não": esconde o lembrete por alguns dias neste navegador. */
+export function adiarLembreteBackup(dias = DIAS_LEMBRETE_BACKUP) {
+  try { localStorage.setItem(CHAVE_ADIAR, String(Date.now() + dias * 86400000)); } catch (_) { /* sem armazenamento */ }
+}
+
 export function precisaLembrarBackup(): boolean {
+  try {
+    const ate = Number(localStorage.getItem(CHAVE_ADIAR));
+    if (ate && Date.now() < ate) return false;
+  } catch (_) { /* segue */ }
   const d = diasDesdeBackup();
   return d === null || d >= DIAS_LEMBRETE_BACKUP;
 }

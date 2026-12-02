@@ -3,6 +3,7 @@ import { copiarTexto } from "../lib/exportar.js";
 import { AppState, LaunchCode, NatalAnalysis } from "../types.js";
 import { getLocalDateIso } from "../lib/utils.js";
 import { safeLocalStorageSet } from "../lib/idbStorage.js";
+import { nomeFeriado, ehDiaUtil } from "../lib/feriados.js";
 import { 
   Calculator, FileCode, Image as ImageIcon, Gift, Plus, Search, 
   Trash2, FileUp, X, Save, Edit2, ExternalLink, FilePlus2, 
@@ -24,7 +25,8 @@ export default function SigrhPanel({ state, updateState, onToast }: SigrhPanelPr
   const [calcDias, setCalcDias] = useState("");
   const [calcOp, setCalcOp] = useState<"soma" | "sub">("soma");
   const [calcUteis, setCalcUteis] = useState(false);
-  const [calcResultado, setCalcResultado] = useState<{ fmtCurto: string; fmtLongo: string; info: string } | null>(null);
+  const [calcFeriados, setCalcFeriados] = useState(true);
+  const [calcResultado, setCalcResultado] = useState<{ fmtCurto: string; fmtLongo: string; info: string; periodoFim?: string; periodoInfo?: string; feriadosPulados?: string[] } | null>(null);
 
   // Códigos de lançamento
   const [codBusca, setCodBusca] = useState("");
@@ -74,27 +76,57 @@ export default function SigrhPanel({ state, updateState, onToast }: SigrhPanelPr
 
     const start = new Date(calcData + "T00:00:00");
     const numDays = parseInt(calcDias) || 0;
+    const passo = calcOp === "soma" ? 1 : -1;
+    const fmtC = (d: Date) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
+    const fmtL = (d: Date) => d.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+    const pulados: string[] = [];
+    const anotarPulado = (d: Date) => {
+      const nf = calcFeriados ? nomeFeriado(d) : null;
+      const dow = d.getDay();
+      if (nf && dow !== 0 && dow !== 6) pulados.push(`${fmtC(d)} – ${nf}`);
+    };
+
     let curr = new Date(start);
+    // Fim do período contando o dia inicial (ex.: atestado de 10 dias a partir de 02/12 vai até 11/12)
+    let periodoFim: Date | null = null;
 
     if (calcUteis) {
-      // business days seg-sex
       let added = 0;
       while (added < numDays) {
-        curr.setDate(curr.getDate() + (calcOp === "soma" ? 1 : -1));
-        const day = curr.getDay();
-        if (day !== 0 && curr.getDay() !== 6) {
-          added++;
+        curr.setDate(curr.getDate() + passo);
+        if (ehDiaUtil(curr, calcFeriados)) added++;
+        else anotarPulado(curr);
+      }
+      if (calcOp === "soma" && numDays > 0) {
+        const p = new Date(start);
+        let contados = ehDiaUtil(p, calcFeriados) ? 1 : 0;
+        while (contados < numDays) {
+          p.setDate(p.getDate() + 1);
+          if (ehDiaUtil(p, calcFeriados)) contados++;
         }
+        periodoFim = p;
       }
     } else {
-      curr.setDate(curr.getDate() + (calcOp === "soma" ? numDays : -numDays));
+      curr.setDate(curr.getDate() + passo * numDays);
+      if (calcOp === "soma" && numDays > 0) {
+        periodoFim = new Date(start);
+        periodoFim.setDate(periodoFim.getDate() + numDays - 1);
+      }
     }
 
-    const fmtCurto = curr.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric" });
-    const fmtLongo = curr.toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
-    const info = `${fmtLongo} · ${calcUteis ? "dias úteis" : "dias corridos"} · ${numDays} dias ${calcUteis ? "(seg-sex)" : ""}`;
+    const fmtCurto = fmtC(curr);
+    const fmtLongo = fmtL(curr);
+    const tipoDias = calcUteis ? `dias úteis${calcFeriados ? " (sem fins de semana e feriados)" : " (seg-sex)"}` : "dias corridos";
+    const info = `${fmtLongo} · ${calcOp === "soma" ? "somando" : "subtraindo"} ${numDays} ${tipoDias}`;
 
-    setCalcResultado({ fmtCurto, fmtLongo, info });
+    setCalcResultado({
+      fmtCurto,
+      fmtLongo,
+      info,
+      periodoFim: periodoFim ? fmtC(periodoFim) : undefined,
+      periodoInfo: periodoFim ? `${fmtL(periodoFim)} · período de ${numDays} ${calcUteis ? "dias úteis" : "dias"} contando ${fmtC(start)} como 1º dia` : undefined,
+      feriadosPulados: calcUteis ? Array.from(new Set(pulados)) : undefined,
+    });
     navigator.clipboard.writeText(fmtCurto);
     onToast(`Data calculada e copiada: ${fmtCurto}`, "ok");
   };
@@ -322,6 +354,17 @@ export default function SigrhPanel({ state, updateState, onToast }: SigrhPanelPr
           />
           Considerar apenas dias úteis (seg-sex)
         </label>
+        {calcUteis && (
+          <label className="flex items-center gap-2 text-xs font-bold text-[var(--text2)] cursor-pointer select-none mb-4 ml-6 -mt-2">
+            <input 
+              type="checkbox" 
+              checked={calcFeriados}
+              onChange={(e) => setCalcFeriados(e.target.checked)}
+              className="w-4.5 h-4.5 rounded"
+            />
+            Descontar feriados nacionais e do DF (inclui Carnaval e Corpus Christi)
+          </label>
+        )}
 
         {calcResultado && (
           <div className="bg-[var(--blue-light)] border border-[rgba(37,99,235,0.2)] rounded-xl p-4 mt-2">
@@ -332,6 +375,27 @@ export default function SigrhPanel({ state, updateState, onToast }: SigrhPanelPr
             <div className="text-xs text-[var(--text2)] font-semibold mt-1">
               {calcResultado.info}
             </div>
+            {calcResultado.periodoFim && (
+              <div className="mt-3 pt-3 border-t border-[rgba(37,99,235,0.2)]">
+                <span className="text-[10px] font-bold text-[var(--blue-mid)] uppercase tracking-wider block mb-1">Último dia do período (contando o dia inicial)</span>
+                <div className="flex items-center gap-2">
+                  <div className="text-lg font-black text-[var(--text)]">{calcResultado.periodoFim}</div>
+                  <button
+                    onClick={() => { navigator.clipboard.writeText(calcResultado.periodoFim!); onToast(`Copiado: ${calcResultado.periodoFim}`, "ok"); }}
+                    className="text-[10px] font-bold px-2 py-1 rounded bg-[var(--surface)] text-[var(--blue-mid)] border border-[rgba(37,99,235,0.3)]"
+                    title="Copiar o último dia do período"
+                  >
+                    Copiar
+                  </button>
+                </div>
+                <div className="text-xs text-[var(--text2)] font-semibold mt-1">{calcResultado.periodoInfo}</div>
+              </div>
+            )}
+            {calcResultado.feriadosPulados && calcResultado.feriadosPulados.length > 0 && (
+              <div className="mt-2 text-[11px] text-[var(--text2)]">
+                Feriados pulados: {calcResultado.feriadosPulados.join("; ")}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -448,13 +512,13 @@ export default function SigrhPanel({ state, updateState, onToast }: SigrhPanelPr
                     </td>
                     <td className="p-3 text-right">
                       <div className="flex gap-1 justify-end">
-                        <button 
+                        <button title="Editar" aria-label="Editar" 
                           onClick={() => setCodForm({ idx: i, num: c.num, nome: c.nome, periodo: c.periodo })}
                           className="p-1 border border-[var(--border)] bg-[var(--surface)] text-[var(--text2)] rounded hover:bg-[var(--bg)]"
                         >
                           <Edit2 size={12} />
                         </button>
-                        <button 
+                        <button title="Excluir" aria-label="Excluir" 
                           onClick={() => excluirCodigo(i)}
                           className="p-1 border border-[var(--border)] bg-[var(--surface)] text-[var(--red)] rounded hover:bg-[var(--red-light)]"
                         >
@@ -497,7 +561,7 @@ export default function SigrhPanel({ state, updateState, onToast }: SigrhPanelPr
                   onClick={() => setLightboxImg(imgRef1)}
                   className="w-full h-full object-cover cursor-zoom-in group-hover:opacity-90 transition"
                 />
-                <button 
+                <button title="Fechar" aria-label="Fechar" 
                   onClick={() => removerImage(1)}
                   className="absolute top-2.5 right-2.5 p-1.5 bg-black/60 rounded-full text-white hover:bg-black"
                 >
@@ -529,7 +593,7 @@ export default function SigrhPanel({ state, updateState, onToast }: SigrhPanelPr
                   onClick={() => setLightboxImg(imgRef2)}
                   className="w-full h-full object-cover cursor-zoom-in group-hover:opacity-90 transition"
                 />
-                <button 
+                <button title="Fechar" aria-label="Fechar" 
                   onClick={() => removerImage(2)}
                   className="absolute top-2.5 right-2.5 p-1.5 bg-black/60 rounded-full text-white hover:bg-black"
                 >
@@ -559,7 +623,7 @@ export default function SigrhPanel({ state, updateState, onToast }: SigrhPanelPr
           className="fixed inset-0 bg-black/90 z-50 flex items-center justify-center p-4 backdrop-blur-md cursor-zoom-out"
         >
           <img src={lightboxImg} alt="Reference doc" className="max-w-full max-h-[90vh] object-contain rounded-xl" />
-          <button 
+          <button title="Fechar" aria-label="Fechar" 
             onClick={() => setLightboxImg(null)}
             className="absolute top-4 right-4 p-2 bg-white/20 hover:bg-white/40 text-white rounded-full transition"
           >
@@ -686,13 +750,13 @@ export default function SigrhPanel({ state, updateState, onToast }: SigrhPanelPr
                   <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${h.resultado === 'DEFERIDO' ? 'bg-[var(--green-light)] text-[var(--green-mid)]' : 'bg-[var(--red-light)] text-[var(--red)]'}`}>
                     {h.resultado}
                   </span>
-                  <button 
+                  <button title="Editar" aria-label="Editar" 
                     onClick={() => editarNatal(i)}
                     className="p-1 border border-[var(--border)] bg-[var(--surface)] text-[var(--text2)] rounded hover:bg-[var(--bg)]"
                   >
                     <Edit2 size={11} />
                   </button>
-                  <button 
+                  <button title="Excluir" aria-label="Excluir" 
                     onClick={() => excluirNatal(i)}
                     className="p-1 border border-[var(--border)] bg-[var(--surface)] text-[var(--red)] rounded hover:bg-[var(--red-light)]"
                   >

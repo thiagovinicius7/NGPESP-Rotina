@@ -4,7 +4,8 @@ import { Tema, proximoTema, nomeTema, IconeTema } from "../lib/temas.js";
 import RecentLaunchWarning from "./RecentLaunchWarning.js";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { AppState, Server, HistoryEntry, QueueServer, QueueOcorrencia } from "../types.js";
-import { getLocalDateIso, toYmdDate, cleanTipoName, getOccurrenceRuleAlert, findCasoEspecial, extrairPeriodoSisref, textoDiasOcorrencia } from "../lib/utils.js";
+import { ordenarFilas, padronizarNomeFila, sugerirProximaFila, filaConcluida } from "../lib/filas.js";
+import { getLocalDateIso, toYmdDate, cleanTipoName, getOccurrenceRuleAlert, findCasoEspecial, extrairPeriodoSisref, textoDiasOcorrencia, buscaBate, normalizarTexto } from "../lib/utils.js";
 import ModalCasosEspeciais from "./ModalCasosEspeciais.js";
 import { 
   Zap, CheckCheck, Copy, AlertOctagon, CornerUpLeft, Plus, Trash2, 
@@ -46,7 +47,7 @@ const formatMatricula = (m: any): string => {
   if (/^\d+$/.test(clean) && clean.length > 0 && clean.length < 8) {
     clean = clean.padStart(8, "0");
   }
-  return clean;
+  return clean.toUpperCase();
 };
 
 const getOfficialServer = (mat: string, fallbackNome: string, servidores: Server[] = []): { matricula: string; nome: string } => {
@@ -529,9 +530,10 @@ export default function LancamentoApp({
 
   // Create new queue
   const criarNovaFila = () => {
-    const nome = prompt("Digite o nome da nova fila de lançamento:");
+    const sugestao = sugerirProximaFila(Object.keys(state.filaAvulsa?.listas || {}));
+    const nome = prompt("Nome da nova fila de lançamento (padrão MÊS/AA, ex.: SET/26):", sugestao);
     if (!nome || !nome.trim()) return;
-    const fmt = nome.trim();
+    const fmt = padronizarNomeFila(nome);
     if (state.filaAvulsa?.listas?.[fmt]) {
       onToast("Fila com este nome já existe.", "err");
       return;
@@ -773,8 +775,8 @@ export default function LancamentoApp({
                 className="text-xs font-bold px-2 py-1 rounded-lg bg-[var(--bg)] border border-[var(--border2)] text-[var(--text)] outline-none cursor-pointer max-w-[110px] sm:max-w-[150px] truncate"
                 title="Selecione a Fila Ativa"
               >
-                {Object.keys(state.filaAvulsa?.listas || { "Padrão": true }).map(k => (
-                  <option key={k} value={k}>{k}</option>
+                {ordenarFilas(Object.keys(state.filaAvulsa?.listas || { "Padrão": true })).map(k => (
+                  <option key={k} value={k}>{k}{filaConcluida(state.filaAvulsa?.listas?.[k]) ? " ✓" : ""}</option>
                 ))}
               </select>
               <button
@@ -862,7 +864,7 @@ export default function LancamentoApp({
                     ? "text-emerald-500 border-emerald-500/30 bg-emerald-500/5 hover:bg-emerald-500/10" 
                     : "border-[var(--border2)] bg-[var(--bg)] text-[var(--text2)] hover:text-[var(--text)]"
                 }`}
-                title={syncing ? "Sincronizando com a Nuvem..." : "Sincronizado na Nuvem (Clique para sincronizar)"}
+                title={syncing ? "Sincronizando com a Nuvem..." : "Salvo na nuvem automaticamente. Clique só para forçar o envio deste computador (substitui a nuvem)"}
               >
                 <Cloud size={15} className={syncing ? "animate-spin" : ""} />
               </button>
@@ -1392,7 +1394,7 @@ export default function LancamentoApp({
                   <p className="text-xs text-[var(--text2)]">Cole as pendências do SISREF para gerar a fila</p>
                 </div>
               </div>
-              <button
+              <button title="Fechar" aria-label="Fechar"
                 type="button"
                 onClick={() => setShowImportModal(false)}
                 className="p-1.5 text-[var(--text2)] hover:text-[var(--text)] rounded-lg"
@@ -1534,7 +1536,7 @@ export default function LancamentoApp({
                   Servidores Pendentes ({(state.filaAvulsa?.pendencias || []).length})
                 </h3>
               </div>
-              <button
+              <button title="Fechar" aria-label="Fechar"
                 type="button"
                 onClick={() => setShowPendenciasDrawer(false)}
                 className="p-1.5 text-[var(--text2)] hover:text-[var(--text)] rounded-lg"
@@ -1597,7 +1599,7 @@ export default function LancamentoApp({
                   Respostas Rápidas
                 </h3>
               </div>
-              <button
+              <button title="Fechar" aria-label="Fechar"
                 type="button"
                 onClick={() => setShowRespostasDrawer(false)}
                 className="p-1.5 text-[var(--text2)] hover:text-[var(--text)] rounded-lg"
@@ -1619,7 +1621,7 @@ export default function LancamentoApp({
 
             <div className="flex-1 overflow-y-auto divide-y divide-[var(--border2)] pr-1">
               {(state.respostas || [])
-                .filter(r => r.nome.toLowerCase().includes(respBusca.toLowerCase()) || r.texto.toLowerCase().includes(respBusca.toLowerCase()))
+                .filter(r => buscaBate(respBusca, [r.nome, r.texto]))
                 .map((r, i) => (
                   <div key={i} className="py-3 flex flex-col gap-1.5">
                     <div className="flex items-center justify-between gap-2">
@@ -1656,7 +1658,7 @@ export default function LancamentoApp({
                   Servidores na Fila ({totalServers})
                 </h3>
               </div>
-              <button
+              <button title="Fechar" aria-label="Fechar"
                 type="button"
                 onClick={() => setShowQueueListDrawer(false)}
                 className="p-1.5 text-[var(--text2)] hover:text-[var(--text)] rounded-lg"
@@ -1722,7 +1724,7 @@ export default function LancamentoApp({
                 <Zap size={18} className="text-amber-500" />
                 <h3 className="text-sm font-bold text-[var(--text)] uppercase tracking-wider">Atalhos de Alta Velocidade</h3>
               </div>
-              <button
+              <button title="Fechar" aria-label="Fechar"
                 type="button"
                 onClick={() => setShowShortcutsModal(false)}
                 className="p-1 text-[var(--text2)] hover:text-[var(--text)] rounded-lg"
@@ -1790,7 +1792,7 @@ export default function LancamentoApp({
                   </p>
                 </div>
               </div>
-              <button
+              <button title="Fechar" aria-label="Fechar"
                 type="button"
                 onClick={() => setShowSaveShortcutModal(false)}
                 className="p-1.5 text-[var(--text2)] hover:text-[var(--text)] hover:bg-[var(--bg)] rounded-xl transition-colors cursor-pointer"

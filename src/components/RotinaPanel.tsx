@@ -15,7 +15,7 @@ import { marcarBackupFeito, diasDesdeBackup, precisaLembrarBackup, baixarBackup 
 import VidaFuncionalPanel from "./VidaFuncionalPanel.js";
 import ModalCasosEspeciais from "./ModalCasosEspeciais.js";
 import { getSnapshotsFromIDB } from "../lib/idbStorage.js";
-import { getLocalDateIso, toYmdDate, mergeProdutividade, reconstructProdutividadeFromState, mergeFilaAvulsa } from "../lib/utils.js";
+import { getLocalDateIso, toYmdDate, mergeProdutividade, reconstructProdutividadeFromState, mergeFilaAvulsa, buscaBate, normalizarTexto } from "../lib/utils.js";
 
 const normalizeMatricula = (m: any): string => {
   if (!m) return "";
@@ -32,7 +32,7 @@ const formatMatricula = (m: any): string => {
   if (/^\d+$/.test(clean) && clean.length > 0 && clean.length < 8) {
     clean = clean.padStart(8, "0");
   }
-  return clean;
+  return clean.toUpperCase();
 };
 
 interface RotinaPanelProps {
@@ -1006,10 +1006,9 @@ export default function RotinaPanel({
                   {(state.config?.matriculasCedidos || [])
                     .filter(mat => {
                       if (!cedidosSearch.trim()) return true;
-                      const q = cedidosSearch.trim().toLowerCase();
                       const normMat = normalizeMatricula(mat);
                       const srv = state.servidores.find(s => normalizeMatricula(s.matricula) === normMat);
-                      return mat.toLowerCase().includes(q) || (srv && srv.nome.toLowerCase().includes(q));
+                      return buscaBate(cedidosSearch, [srv?.nome || ""], mat);
                     })
                     .map((mat) => {
                       const normMat = normalizeMatricula(mat);
