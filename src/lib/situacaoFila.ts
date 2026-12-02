@@ -20,8 +20,12 @@ export interface InfoServidorFila {
   ultimoLancamento?: string;
   /** Quantidade registrada no último lançamento. */
   qtdUltimo?: number;
-  /** Índices das ocorrências já lançadas (confirmadas). */
+  /** Índices das ocorrências já lançadas (aprovadas e confirmadas). */
   ocLancadas: number[];
+  /** Índices das ocorrências já recusadas (confirmadas). */
+  ocRecusadas: number[];
+  /** Lançadas + recusadas: o que já foi resolvido. */
+  ocResolvidas: number[];
 }
 
 export interface ResumoFila {
@@ -34,6 +38,14 @@ export interface ResumoFila {
   afazer: number;
   ocTotal: number;
   ocLancadas: number;
+  ocRecusadas: number;
+}
+
+/** Ocorrência já recusada: marcada como recusada até o último lançamento confirmado. */
+function ocJaRecusada(o: QueueOcorrencia, ultimoTs?: string): boolean {
+  if (!o?.rejeitado || !ultimoTs) return false;
+  if (!o.dataRejeicao) return true;
+  return o.dataRejeicao <= ultimoTs;
 }
 
 /** Ocorrência já lançada: marcada até o momento do último lançamento confirmado. */
@@ -61,7 +73,7 @@ export function resumirFila(
   }
   const pend = new Set(pendencias.map(p => normalizeMatricula(p?.matricula)).filter(Boolean));
 
-  const r: ResumoFila = { infos: [], total: fila.length, lancados: 0, parciais: 0, pulados: 0, pendencias: 0, afazer: 0, ocTotal: 0, ocLancadas: 0 };
+  const r: ResumoFila = { infos: [], total: fila.length, lancados: 0, parciais: 0, pulados: 0, pendencias: 0, afazer: 0, ocTotal: 0, ocLancadas: 0, ocRecusadas: 0 };
 
   fila.forEach((s, i) => {
     const ocs = s?.ocorrencias || [];
@@ -69,20 +81,23 @@ export function resumirFila(
     const h = ultimo.get(mat);
     let ultimoTs = h?.ts;
     // dados antigos (sem nome da fila no histórico): ocorrência marcada antes da posição atual
-    if (!ultimoTs && i < idx && ocs.some(o => o.checked)) {
+    if (!ultimoTs && i < idx && ocs.some(o => o.checked || o.rejeitado)) {
       ultimoTs = ocs.reduce((m, o) => (o.dataLancamento && o.dataLancamento > m ? o.dataLancamento : m), "") || "9999";
     }
     const ocLancadas = ocs.map((o, j) => (ocJaLancada(o, ultimoTs) ? j : -1)).filter(j => j >= 0);
+    const ocRecusadas = ocs.map((o, j) => (ocJaRecusada(o, ultimoTs) ? j : -1)).filter(j => j >= 0);
+    const ocResolvidas = [...ocLancadas, ...ocRecusadas];
 
     let situacao: Situacao;
-    if (ultimoTs) situacao = ocs.length === 0 || ocLancadas.length >= ocs.length ? "lancado" : "parcial";
+    if (ultimoTs) situacao = ocs.length === 0 || ocResolvidas.length >= ocs.length ? "lancado" : "parcial";
     else if (pend.has(mat)) situacao = "pendencia";
     else if (i < idx) situacao = "pulado";
     else situacao = "afazer";
 
-    r.infos.push({ situacao, ultimoLancamento: h?.ts, qtdUltimo: h?.qtd, ocLancadas });
+    r.infos.push({ situacao, ultimoLancamento: h?.ts, qtdUltimo: h?.qtd, ocLancadas, ocRecusadas, ocResolvidas });
     r.ocTotal += ocs.length;
     r.ocLancadas += ocLancadas.length;
+    r.ocRecusadas += ocRecusadas.length;
     if (situacao === "lancado" || situacao === "parcial") r.lancados++;
     if (situacao === "parcial") r.parciais++;
     if (situacao === "pulado") r.pulados++;

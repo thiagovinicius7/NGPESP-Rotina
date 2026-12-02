@@ -1531,7 +1531,7 @@ export default function RelatorioPanel({ state, updateState, onToast, onNavigate
     if (subTab === 'conf') return {
       titulo: "Conferências", sub: `${rotuloConfMes} · ${confFiltradas.length} conferência(s)`, arquivo: `conferencias_${confMes}`,
       headers: ["Data", "Hora", "Servidor", "Matrícula", "Lotação", "Lançamentos", "Ocorrências"],
-      rows: confFiltradas.map(({ h }) => [new Date(h.ts).toLocaleDateString("pt-BR"), new Date(h.ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }), h.nome, h.mat, lotacaoDe(h.mat, h.setor), lancDe(h), (h.ocorrencias || []).join("; ")])
+      rows: confFiltradas.map(({ h }) => [new Date(h.ts).toLocaleDateString("pt-BR"), new Date(h.ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }), h.nome, h.mat, lotacaoDe(h.mat, h.setor), lancDe(h), [...(h.ocorrencias || []), ...(h.recusadas || []).map(r => `${r} — recusada`)].join("; ")])
     };
     if (subTab === 'setor') return {
       titulo: "Conferências por setor", sub: rotuloConfMes, arquivo: `conferencias_por_setor_${confMes}`,
@@ -2128,7 +2128,7 @@ export default function RelatorioPanel({ state, updateState, onToast, onNavigate
                         {new Date(h.ts).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}<br />{new Date(h.ts).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
                       </td>
                       <td className={tdCls}><div className="font-bold text-[var(--text)]">{h.nome}</div><div className="text-[11px] text-[var(--text2)]"><span className="font-mono">{h.mat}</span> · {lotacaoDe(h.mat, h.setor)}</div></td>
-                      <td className={`${tdCls} hidden md:table-cell text-[11px] text-[var(--text2)]`}>{(h.ocorrencias || []).join(" · ")}</td>
+                      <td className={`${tdCls} hidden md:table-cell text-[11px] text-[var(--text2)]`}>{[...(h.ocorrencias || []), ...(h.recusadas || []).map(r => `${r} — recusada`)].join(" · ")}</td>
                       <td className={`${tdCls} text-right font-black text-[var(--blue-mid)]`}>{lancDe(h)}</td>
                       <td className={`${tdCls} text-right whitespace-nowrap`}>
                         <button onClick={() => editarConferenciaLanc(idx)} className="p-1.5 rounded text-[var(--text2)] hover:bg-[var(--bg)]" title="Corrigir quantidade"><Edit2 size={12} /></button>
