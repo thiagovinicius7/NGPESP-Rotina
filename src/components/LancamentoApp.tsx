@@ -113,10 +113,9 @@ export default function LancamentoApp({
     setor: string;
     qtd: number;
     checkedOcs: any[];
+    marcarTodas?: boolean; // nada estava marcado: marca as ocorrências ao salvar
   } | null>(null);
   const [confirmInputVal, setConfirmInputVal] = useState<string>("1");
-  // Enter sem nenhuma ocorrência marcada
-  const [semMarcaModal, setSemMarcaModal] = useState(false);
   // Janela de pendência com motivos prontos
   const [pendModal, setPendModal] = useState(false);
   const [pendMotivo, setPendMotivo] = useState("");
@@ -139,7 +138,7 @@ export default function LancamentoApp({
   }, [showMaisMenu]);
   const confirmModalOpenRef = useRef(false);
   const jumpToQueueIndexRef = useRef<(i: number) => void>(() => {});
-  useEffect(() => { confirmModalOpenRef.current = !!confirmModal?.show || semMarcaModal || pendModal; }, [confirmModal, semMarcaModal, pendModal]);
+  useEffect(() => { confirmModalOpenRef.current = !!confirmModal?.show || pendModal; }, [confirmModal, pendModal]);
 
   // Listen for PWA beforeinstallprompt event
   useEffect(() => {
@@ -324,7 +323,7 @@ export default function LancamentoApp({
   }, [currentQueueServer, updateState]);
 
   // Abre a janela de quantidade com as ocorrências informadas
-  const abrirConfirmacao = useCallback((ocs: any[]) => {
+  const abrirConfirmacao = useCallback((ocs: any[], marcarTodas: boolean = false) => {
     if (!currentQueueServer) return;
     const official = getOfficialServer(currentQueueServer.matricula, currentQueueServer.nome, state.servidores);
     const qtdCalculada = ocs.length > 0 ? ocs.length : 1;
@@ -335,7 +334,8 @@ export default function LancamentoApp({
       mat: official.matricula,
       setor: currentQueueServer.ocorrencias?.[0]?.tipo || "SISREF Avulsa",
       qtd: qtdCalculada,
-      checkedOcs: ocs
+      checkedOcs: ocs,
+      marcarTodas
     });
   }, [currentQueueServer, state.servidores]);
 
@@ -356,30 +356,13 @@ export default function LancamentoApp({
     const jaLancadas = lancarDeNovo ? [] : (infoAtual?.ocLancadas || []);
     const novas = currentQueueServer.ocorrencias.filter((o, j) => o.checked && !jaLancadas.includes(j));
     if (currentQueueServer.ocorrencias.length > 0 && novas.length === 0) {
-      setSemMarcaModal(true);
+      // Nada marcado: abre direto a quantidade (como antes) e marca as ocorrências ao salvar
+      const pendentes = currentQueueServer.ocorrencias.filter((_, j) => !jaLancadas.includes(j)).map(o => ({ ...o, checked: true }));
+      abrirConfirmacao(pendentes, true);
       return;
     }
     abrirConfirmacao(novas);
   }, [currentQueueServer, infoAtual, irProximoPorFazer, abrirConfirmacao]);
-
-  // "Marcar todas e lançar" (da pergunta do Enter sem nada marcado)
-  const marcarTodasELancar = useCallback(() => {
-    if (!currentQueueServer) return;
-    const jaLancadas = infoAtual?.ocLancadas || [];
-    const nowIso = new Date().toISOString();
-    updateState(prev => {
-      const qName = prev.filaAvulsa?.ativa || "Padrão";
-      const q = prev.filaAvulsa?.listas?.[qName];
-      if (!q || !q.fila[q.idx]) return {};
-      const nextFila = [...q.fila];
-      const srv = { ...nextFila[q.idx] };
-      srv.ocorrencias = srv.ocorrencias.map(o => ({ ...o, checked: true, dataLancamento: o.checked ? (o.dataLancamento || nowIso) : nowIso }));
-      nextFila[q.idx] = srv;
-      return { filaAvulsa: { ...prev.filaAvulsa, listas: { ...prev.filaAvulsa.listas, [qName]: { ...q, fila: nextFila } } } };
-    });
-    setSemMarcaModal(false);
-    abrirConfirmacao(currentQueueServer.ocorrencias.filter((_, j) => !jaLancadas.includes(j)).map(o => ({ ...o, checked: true })));
-  }, [currentQueueServer, infoAtual, updateState, abrirConfirmacao]);
 
   // Handle Save from Quantity Confirmation Modal
   const handleModalSave = useCallback(() => {
@@ -400,7 +383,9 @@ export default function LancamentoApp({
         const srv = { ...nextFila[serverIdx] };
         srv.nome = confirmModal.nome;
         srv.matricula = confirmModal.mat;
-        srv.ocorrencias = srv.ocorrencias.map(oc => oc.checked ? { ...oc, dataLancamento: oc.dataLancamento || nowIso } : oc);
+        srv.ocorrencias = confirmModal.marcarTodas
+          ? srv.ocorrencias.map(oc => ({ ...oc, checked: true, dataLancamento: oc.checked ? (oc.dataLancamento || nowIso) : nowIso }))
+          : srv.ocorrencias.map(oc => oc.checked ? { ...oc, dataLancamento: oc.dataLancamento || nowIso } : oc);
         nextFila[serverIdx] = srv;
       }
 
@@ -669,21 +654,20 @@ export default function LancamentoApp({
     onToast(`${selectedServers.length} servidores ${appendMode ? 'anexados à' : 'carregados na'} fila ativa!`, "ok");
   };
 
-  // Teclas das janelas "nada marcado" e "pendência"
+  // Teclas da janela de pendência
   useEffect(() => {
-    if (!semMarcaModal && !pendModal) return;
+    if (!pendModal) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (e.key === "Escape") { e.preventDefault(); setSemMarcaModal(false); setPendModal(false); return; }
-      if (semMarcaModal && e.key === "Enter" && t?.tagName !== "BUTTON") { e.preventDefault(); marcarTodasELancar(); return; }
-      if (pendModal && t?.tagName !== "INPUT" && e.key >= "1" && e.key <= String(MOTIVOS_PENDENCIA.length)) {
+      if (e.key === "Escape") { e.preventDefault(); setPendModal(false); return; }
+      if (t?.tagName !== "INPUT" && e.key >= "1" && e.key <= String(MOTIVOS_PENDENCIA.length)) {
         e.preventDefault();
         salvarPendencia(MOTIVOS_PENDENCIA[Number(e.key) - 1]);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [semMarcaModal, pendModal, marcarTodasELancar, salvarPendencia]);
+  }, [pendModal, salvarPendencia]);
 
   // Keyboard Shortcuts Handler
   useEffect(() => {
@@ -1693,36 +1677,6 @@ export default function LancamentoApp({
         </div>
       )}
 
-      {/* JANELA: ENTER SEM NENHUMA OCORRÊNCIA MARCADA */}
-      {semMarcaModal && currentQueueServer && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setSemMarcaModal(false)}>
-          <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-5 max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
-            <h3 className="text-base font-black text-[var(--text)] flex items-center gap-2 mb-1">
-              <AlertTriangle size={18} className="text-amber-500" /> Nenhuma ocorrência marcada
-            </h3>
-            <p className="text-xs text-[var(--text2)] mb-3">
-              {officialServer?.nome} tem {currentQueueServer.ocorrencias.length - (infoAtual?.ocLancadas.length || 0)} ocorrência(s) por lançar.
-            </p>
-            <div className="flex flex-col gap-1.5 mb-4">
-              {currentQueueServer.ocorrencias.filter((_, j) => !(infoAtual?.ocLancadas || []).includes(j)).map((o, j) => (
-                <div key={j} className="text-xs px-3 py-2 rounded-lg border border-[var(--border2)] bg-[var(--bg)]">
-                  <span className="font-bold text-[var(--text)]">{o.tipo}</span>
-                  {o.data && <span className="text-[var(--text2)] font-mono"> · {textoDiasOcorrencia(o)}</span>}
-                </div>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              <button type="button" autoFocus onClick={marcarTodasELancar} className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm cursor-pointer">
-                Marcar todas e lançar (Enter)
-              </button>
-              <button type="button" onClick={() => setSemMarcaModal(false)} className="px-4 py-2.5 rounded-xl border border-[var(--border2)] bg-[var(--bg)] text-[var(--text2)] font-bold text-xs cursor-pointer">
-                Voltar (Esc)
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* JANELA: PENDÊNCIA COM MOTIVOS PRONTOS */}
       {pendModal && currentQueueServer && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" onClick={() => setPendModal(false)}>
@@ -2035,6 +1989,11 @@ export default function LancamentoApp({
               Matrícula: {confirmModal.mat} {confirmModal.setor ? `· ${confirmModal.setor}` : ""}
             </span>
             <RecentLaunchWarning historico={state.historico || []} mat={confirmModal.mat} ocorrencias={confirmModal.checkedOcs} />
+            {confirmModal.marcarTodas && confirmModal.checkedOcs.length > 0 && (
+              <div className="mt-3 text-[11px] font-semibold text-[var(--text2)]">
+                Nenhuma ocorrência estava marcada: ao salvar, {confirmModal.checkedOcs.length === 1 ? "a ocorrência será marcada" : `as ${confirmModal.checkedOcs.length} ocorrências serão marcadas`} como lançada{confirmModal.checkedOcs.length === 1 ? "" : "s"}.
+              </div>
+            )}
             
             <div className="mt-5">
               <label className="text-xs font-bold text-[var(--text2)] block mb-1.5">
