@@ -56,6 +56,12 @@ export interface ResumoImportacao {
   recebidos: { cod: string; decisao: DecisaoFila }[];
 }
 
+/** Lista enxuta dos casos especiais para o painel do SISREF (só o necessário para o aviso). */
+export function listaCasosParaPainel(state: AppState): { matricula: string; nome?: string; motivo: string; observacao?: string }[] {
+  const lista = state.config?.casosEspeciais || state.casosEspeciais || [];
+  return lista.map(c => ({ matricula: c.matricula, nome: c.nome, motivo: c.motivo, observacao: c.observacao }));
+}
+
 export function pacoteValido(p: any): p is PacoteFilaAtestados {
   return !!p && p.tipo === "fila-atestados" && typeof p.filaNome === "string" && Array.isArray(p.itens) &&
     p.itens.every((i: any) => i && typeof i.cod === "string" && typeof i.mat === "string");

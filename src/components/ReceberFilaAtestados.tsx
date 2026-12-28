@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardCheck, FileUp, X } from "lucide-react";
 import type { AppState } from "../types";
-import { HASH_RECEBER, ORIGEM_SISREF, importarFilaAtestados, pacoteValido, type PacoteFilaAtestados } from "../lib/filaAtestados.js";
+import { HASH_RECEBER, ORIGEM_SISREF, importarFilaAtestados, listaCasosParaPainel, pacoteValido, type PacoteFilaAtestados } from "../lib/filaAtestados.js";
 
 interface Props {
   state: AppState;
@@ -77,7 +77,9 @@ export default function ReceberFilaAtestados({ state, updateState, pronto, onToa
     });
     const r = resumoFinal || previa;
     if (window.opener && r) {
-      try { window.opener.postMessage({ tipo: "ngpesp-recebido", recebidos: r.recebidos, lancamentos: r.lancamentosNovos }, ORIGEM_SISREF); } catch (_) { /* ok */ }
+      try { window.opener.postMessage({ tipo: "ngpesp-recebido", recebidos: r.recebidos, lancamentos: r.lancamentosNovos }, ORIGEM_SISREF);
+      // aproveita para atualizar os casos especiais no painel
+      window.opener.postMessage({ tipo: "casos-especiais", lista: listaCasosParaPainel(state), atualizadoEm: new Date().toISOString() }, ORIGEM_SISREF); } catch (_) { /* ok */ }
     }
     onToast(`Fila ${pacote.filaNome} importada${r && r.lancamentosNovos ? ` · ${r.lancamentosNovos} lançamento(s) novo(s) na produtividade` : ""}.`, "ok");
     fechar();
