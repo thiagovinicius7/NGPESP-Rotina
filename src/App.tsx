@@ -19,6 +19,7 @@ import BalcaoPanel from "./components/BalcaoPanel.js";
 import RelatorioPanel from "./components/RelatorioPanel.js";
 import LancamentoApp from "./components/LancamentoApp.js";
 import RecentLaunchWarning from "./components/RecentLaunchWarning.js";
+import ReceberFilaAtestados from "./components/ReceberFilaAtestados.js";
 import { mergeProdutividade, mergeFilaAvulsa } from "./lib/utils.js";
 import { loginWithGoogle, logout, onUserChange, isAllowedUser } from "./lib/auth.js";
 import type { User } from "firebase/auth";
@@ -49,6 +50,13 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
   const [prodDataInicial, setProdDataInicial] = useState<string | undefined>(undefined);
   const [rotinaSubTab, setRotinaSubTab] = useState<'importar' | 'vida' | 'produtividade'>('importar');
   const [sisrefShowPendencias, setSisrefShowPendencias] = useState(false);
+  // reabre a janela de recebimento da Fila de Atestados quando o endereço muda para #receber-fila-atestados
+  const [recebimentoKey, setRecebimentoKey] = useState(0);
+  useEffect(() => {
+    const aoMudar = () => { if (window.location.hash === "#receber-fila-atestados") setRecebimentoKey(k => k + 1); };
+    window.addEventListener("hashchange", aoMudar);
+    return () => window.removeEventListener("hashchange", aoMudar);
+  }, []);
   
   // Theme state: claro, escuro, petroleo
   const [theme, setTheme] = useState<Tema>(() => {
@@ -269,6 +277,15 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
   return (
     <div className="min-h-screen flex flex-col font-sans bg-[var(--bg)] transition-colors duration-300">
       <AvisoVersaoNova podeAtualizarSozinho={!aguardandoNuvem} />
+      <React.Fragment key={recebimentoKey}>
+        <ReceberFilaAtestados
+          state={state}
+          updateState={updateState}
+          pronto={cloudSynced || isStaticMode}
+          onToast={showToast}
+          onIrParaFila={() => { setActiveTab('sisref'); setSisrefSubTab('avulsa'); }}
+        />
+      </React.Fragment>
 
       {/* 1. TOP HEADER NAVIGATION BAR */}
       <header className="sticky top-0 z-40 bg-[var(--surface)] border-b border-[var(--border)] shadow-sm transition-colors duration-300">
