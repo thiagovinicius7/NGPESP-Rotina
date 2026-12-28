@@ -19,6 +19,8 @@ export interface HistoryEntry {
   /** Ocorrências recusadas no SISREF nesta confirmação (não são lançamentos) */
   recusadas?: string[];
   fila?: string; // fila avulsa (ou setor) em que o lançamento foi feito
+  /** Atestados do SISREF (cod_atestado) que geraram este lançamento — vindos da Fila de Atestados */
+  codAtestados?: string[];
 }
 
 export interface FastReply {
@@ -115,6 +117,8 @@ export interface QueueOcorrencia {
   /** Recusada (rejeitada) no SISREF — não conta como lançamento */
   rejeitado?: boolean;
   dataRejeicao?: string;
+  /** Código do atestado no SISREF (cod_atestado), quando veio da Fila de Atestados */
+  codAtestado?: string;
 }
 
 export interface QueueServer {
