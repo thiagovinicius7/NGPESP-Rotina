@@ -1,7 +1,7 @@
 /**
  * Atividade automática na produtividade a partir dos lançamentos do SISREF:
  * uma atividade por dia, turno e fila (tipo Documento, sistema SISREF), com a quantidade
- * lançada e o número de servidores. É recalculada a partir do histórico a cada lançamento,
+ * analisada (lançados + recusados) e o número de servidores. É recalculada a partir do histórico a cada lançamento,
  * então fica certa mesmo juntando dados de dois computadores.
  */
 import type { AppState, HistoryEntry, ProdutividadeDia, AtividadeLancamento } from "../types";
@@ -38,9 +38,13 @@ export function atualizarProdutividadeSisref(prev: AppState, historico: HistoryE
   if ((d.removidos || []).includes(id)) return {}; // a pessoa excluiu esta atividade: não recria
 
   const doGrupo = historico.filter(h => h?.ts && getLocalDateIso(new Date(h.ts)) === data && turnoDe(h.ts) === turno && grupoDoLancamento(h) === grupo);
-  const qtd = doGrupo.reduce((n, h) => n + (Number(h.qtd) || 0), 0);
+  // conta o que foi analisado: lançados + recusados (recusar também é trabalho de conferência)
+  const lancados = doGrupo.reduce((n, h) => n + (Number(h.qtd) || 0), 0);
+  const recusados = doGrupo.reduce((n, h) => n + (Array.isArray(h.recusadas) ? h.recusadas.length : 0), 0);
+  const qtd = lancados + recusados;
   const servidores = new Set(doGrupo.map(h => normalizeMatricula(h.mat) || h.nome)).size;
-  const primeiraLinha = `Lançamento de afastamentos de ${servidores} servidor(es) — ${rotuloGrupo(novo)}`;
+  const primeiraLinha = `Lançamento de afastamentos de ${servidores} servidor(es) — ${rotuloGrupo(novo)}` +
+    (recusados > 0 ? ` (${lancados} lançado(s), ${recusados} recusado(s))` : "");
 
   const lista = [...(d[turno] || [])];
   const pos = lista.findIndex(a => a.id === id);
