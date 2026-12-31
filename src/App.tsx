@@ -21,6 +21,7 @@ import LancamentoApp from "./components/LancamentoApp.js";
 import RecentLaunchWarning from "./components/RecentLaunchWarning.js";
 import ReceberFilaAtestados from "./components/ReceberFilaAtestados.js";
 import EnviarCasosEspeciais from "./components/EnviarCasosEspeciais.js";
+import PainelSei from "./components/PainelSei.js";
 import { mergeProdutividade, mergeFilaAvulsa } from "./lib/utils.js";
 import { loginWithGoogle, logout, onUserChange, isAllowedUser } from "./lib/auth.js";
 import type { User } from "firebase/auth";
@@ -288,6 +289,13 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
         />
       </React.Fragment>
       <EnviarCasosEspeciais state={state} pronto={cloudSynced || isStaticMode} />
+      <PainelSei
+        state={state}
+        updateState={updateState}
+        pronto={cloudSynced || isStaticMode}
+        onToast={showToast}
+        onIrParaProdutividade={(data) => { setProdDataInicial(data); setActiveTab('produtividade'); }}
+      />
 
       {/* 1. TOP HEADER NAVIGATION BAR */}
       <header className="sticky top-0 z-40 bg-[var(--surface)] border-b border-[var(--border)] shadow-sm transition-colors duration-300">
