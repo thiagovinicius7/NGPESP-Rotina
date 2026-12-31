@@ -177,6 +177,9 @@ export function useSyncState(onToast: (msg: string, type?: 'ok' | 'err' | 'info'
   // Conta edições locais (para não marcar como "salvo" se houve edição durante o envio)
   const editCounterRef = useRef<number>(0);
   const hasLoadedFromCloudRef = useRef<boolean>(false);
+  // Primeira carga da nuvem em andamento: envios esperam por ela
+  const cargaInicialRef = useRef<boolean>(true);
+  const abertoEmRef = useRef<number>(Date.now());
 
   useEffect(() => {
     stateRef.current = state;
@@ -279,6 +282,17 @@ export function useSyncState(onToast: (msg: string, type?: 'ok' | 'err' | 'info'
   };
 
   const pushStateToCloud = async (currentState: AppState) => {
+    if (cargaInicialRef.current && Date.now() - abertoEmRef.current < 40000) {
+      // Edição feita antes de a nuvem terminar de carregar: não é falha, só espera.
+      // (a edição já está salva neste computador e marcada como pendente)
+      if (!pushTimeoutRef.current) {
+        pushTimeoutRef.current = setTimeout(() => {
+          pushTimeoutRef.current = null;
+          pushStateToCloudRef.current(latestStateRef.current);
+        }, 1000);
+      }
+      return;
+    }
     const now = Date.now();
     try {
       // Don't push empty state from a blank device if it hasn't loaded cloud data
@@ -556,6 +570,11 @@ export function useSyncState(onToast: (msg: string, type?: 'ok' | 'err' | 'info'
         // Fetch from Firestore
         const cloudData = await fetchFirestoreState();
 
+        // Houve edição enquanto a nuvem carregava (ex.: importação do painel do SEI ou do SISREF):
+        // junta com o estado de agora, não com a cópia lida antes, senão a edição some.
+        if (editCounterRef.current > 0) cachedState = latestStateRef.current;
+        const edicoesNaCarga = editCounterRef.current;
+
         if (cloudData && cloudData.state && isMounted) {
           const serverTime = Number(cloudData.updatedAt || 0);
           const serverState: Partial<AppState> = cloudData.state;
@@ -626,8 +645,11 @@ export function useSyncState(onToast: (msg: string, type?: 'ok' | 'err' | 'info'
             isDirtyRef.current = true;
             const ok = await pushStateToFirestore(mergedState);
             if (ok) {
-              isDirtyRef.current = false;
-              clearAllPendingLocalChanges();
+              if (editCounterRef.current === edicoesNaCarga) {
+                isDirtyRef.current = false;
+                clearAllPendingLocalChanges();
+              }
+              setCloudError(null);
             } else if (!pushTimeoutRef.current) {
               pushTimeoutRef.current = setTimeout(() => {
                 pushTimeoutRef.current = null;
@@ -676,6 +698,8 @@ export function useSyncState(onToast: (msg: string, type?: 'ok' | 'err' | 'info'
         }
       } catch (err) {
         console.warn("Could not connect to cloud on startup, using offline cache", err);
+      } finally {
+        if (isMounted) cargaInicialRef.current = false;
       }
     };
 

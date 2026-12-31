@@ -150,6 +150,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number, timeoutMsg: string): Pr
 }
 
 export let firestoreQuotaExceeded = false;
+/** Motivo técnico da última falha com a nuvem (aparece na faixa de aviso). */
+export let ultimaFalhaNuvem = "";
+function anotarFalha(operacao: "leitura" | "gravação", status?: number) {
+  if (status === 429) firestoreQuotaExceeded = true;
+  ultimaFalhaNuvem = status === undefined ? `${operacao}: sem conexão com o banco` : `${operacao}: erro ${status}`;
+}
 
 /** Lê o campo "json" de um documento REST do Firestore. */
 function parseRestDoc(json: any): { data: any; updatedAt: number } | null {
@@ -181,8 +187,8 @@ async function writeDocViaRest(
       headers: await authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(body)
     });
+    if (!res.ok) anotarFalha("gravação", res.status);
     if (res.status === 429) {
-      firestoreQuotaExceeded = true;
       console.warn("Firestore: limite diário de gravações atingido.");
       return false;
     }
@@ -200,6 +206,7 @@ async function writeDocViaRest(
     return false;
   } catch (e) {
     console.warn(`REST write error for ${docId}:`, e);
+    anotarFalha("gravação");
     return false;
   }
 }
@@ -255,12 +262,13 @@ async function getV2Doc(docId: string): Promise<{ data: any; updatedAt: number; 
     const url = `${REST_BASE}/${V2_COLL}/${encodeURIComponent(docId)}?key=${firebaseConfig.apiKey}`;
     const res = await fetch(url, { headers: await authHeaders() });
     if (res.status === 404) return undefined;
-    if (!res.ok) return null;
+    if (!res.ok) { anotarFalha("leitura", res.status); return null; }
     const json = await res.json();
     const parsed = parseRestDoc(json);
     return parsed ? { ...parsed, updateTime: json?.updateTime } : null;
   } catch (e) {
     console.warn(`REST read v2 error for ${docId}:`, e);
+    anotarFalha("leitura");
     return null;
   }
 }

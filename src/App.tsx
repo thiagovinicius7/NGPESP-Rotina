@@ -25,6 +25,7 @@ import PainelSei from "./components/PainelSei.js";
 import { mergeProdutividade, mergeFilaAvulsa } from "./lib/utils.js";
 import { loginWithGoogle, logout, onUserChange, isAllowedUser } from "./lib/auth.js";
 import type { User } from "firebase/auth";
+import { ultimaFalhaNuvem } from "./lib/firestoreSync.js";
 
 const normalizeMatricula = (m: any): string => {
   if (!m) return "";
@@ -366,10 +367,10 @@ function MainApp({ onLogout }: { onLogout: () => void }) {
           <span className="flex items-center gap-1.5">
             <AlertTriangle size={15} />
             {cloudError === "limite"
-              ? "A nuvem atingiu o limite diário de gravações."
+              ? "A nuvem atingiu o limite diário do plano gratuito."
               : cloudError === "sem-internet"
               ? "Sem internet."
-              : "Não foi possível salvar na nuvem."}
+              : `Não foi possível salvar na nuvem${ultimaFalhaNuvem ? ` (${ultimaFalhaNuvem})` : ""}.`}
             {" "}Seus dados estão guardados só neste computador — o app tenta de novo sozinho.
           </span>
           <button
